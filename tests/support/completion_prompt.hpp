@@ -16,12 +16,10 @@ inline folia::completion::PromptSettings const& PromptSettings() {
         folia::completion::PromptSettings settings{json.at("instructions").get<std::string>(),
             {policies.at("conservative").get<std::string>(), policies.at("balanced").get<std::string>(),
                 policies.at("proactive").get<std::string>()}, json.at("documentPrefix").get<std::string>()};
-        settings.region_name = json.at("regionName").get<std::string>();
-        settings.before_edit = json.at("beforeEdit").get<std::string>();
-        settings.after_edit = json.at("afterEdit").get<std::string>();
+        settings.suffix_label = json.at("suffixLabel").get<std::string>();
         for (auto const& example : json.value("examples", folia::ai::Json::array()))
-            settings.examples.push_back({example.at("before").get<std::string>(), example.at("editable").get<std::string>(),
-                example.at("after").get<std::string>(), example.at("response").get<std::string>()});
+            settings.examples.push_back({example.at("prefix").get<std::string>(), example.at("suffix").get<std::string>(),
+                example.at("response").get<std::string>()});
         return settings;
     }();
     return settings;

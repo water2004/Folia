@@ -59,6 +59,10 @@ namespace winrt::Folia {
         };
         field(context, L"AIContextKB", appliedSettings_.completion.contextKB);
         field(output, L"AIOutputTokens", appliedSettings_.completion.outputTokens);
+        auto openTabs = cards::Switch(appliedSettings_.completion.openTabContext);
+        fields.Children().Append(cards::Setting(
+            {Localize(L"AICompletionOpenTabs"), Localize(L"AICompletionOpenTabsDescription"), cards::Icon(WorkspaceIcon::Prediction)},
+            openTabs));
         auto cache = cards::Switch(appliedSettings_.completion.explicitPromptCache);
         auto cacheRow = cards::Setting(
             {Localize(L"AIExplicitCache"), Localize(L"AIExplicitCacheDescription"), cards::Icon(WorkspaceIcon::Cache)}, cache);
@@ -93,7 +97,7 @@ namespace winrt::Folia {
         actions.Children().Append(status);
         panel.Children().Append(actions);
         panel.Children().Append(cards::Section(Localize(L"SettingsRelated"), related));
-        save.Click([weak = weak_from_this(), enabled, model, choices, effort, eagerness, context, output, cache, status](auto const&, auto const&) {
+        save.Click([weak = weak_from_this(), enabled, model, choices, effort, eagerness, context, output, cache, openTabs, status](auto const&, auto const&) {
             auto self = weak.lock();
             if (!self || self->detached_ || !self->applySettings_) return;
             auto proposed = self->appliedSettings_;
@@ -115,6 +119,7 @@ namespace winrt::Folia {
             config.reasoningEffort = SelectedEffort(effort);
             config.eagerness = static_cast<folia::completion::Eagerness>(eagerness.SelectedIndex());
             config.explicitPromptCache = cache.Visibility() == Visibility::Visible && cache.IsOn();
+            config.openTabContext = openTabs.IsOn();
             if (auto error = self->applySettings_(proposed)) { SetStatus(status, *error, true); return; }
             self->settings_.completion = config;
             self->settings_.completionModelId = proposed.completionModelId;

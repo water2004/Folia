@@ -4,52 +4,73 @@ import std;
 export namespace folia::completion {
 inline constexpr std::size_t max_context_bytes = 64000;
 inline constexpr std::uint32_t max_output_tokens = 4096;
-inline constexpr std::size_t editable_tail_characters = 32;
-// Limits include UTF-8 encoding expansion. No caller needs to copy a document.
+inline constexpr std::size_t max_line_tail = 128;
 struct Budget {
-    std::size_t prefix_bytes = 4096;
-    std::size_t suffix_bytes = 1024;
-    std::size_t preceding_bytes = 1024;
+    std::size_t context_bytes = 7000;
     std::uint32_t output_tokens = 128;
     std::size_t proposal_characters = 512;
-    std::size_t following_bytes = 1024;
 };
+
+enum class Block { Prose, Heading, List, Quote, Cell, Code, Math };
+struct Structure {
+    Block block = Block::Prose;
+    std::size_t depth = 0;
+    bool opening_line = false;
+    bool empty_body = false;
+    std::u32string closing;
+    bool inline_only = false;
+    bool operator==(Structure const&) const = default;
+};
+enum class ReferenceKind { Document, Similar, Related, RecentEdit };
+struct Reference {
+    ReferenceKind kind = ReferenceKind::Document;
+    std::string label, source;
+    bool operator==(Reference const&) const = default;
+};
+
 struct Context {
-    std::string preceding, prefix, suffix;
-    std::size_t active_prefix_byte = 0;
-    std::size_t active_suffix_bytes = std::string::npos;
-    std::string following;
+    // The same-line tail is retained locally for the edit protocol. The
+    // model's suffix starts on the next source line.
+    std::string prefix, suffix;
+    std::u32string line_tail;
+    std::size_t stable_prefix_bytes = 0;
+    bool tail_complete = true;
+    Structure structure;
+    std::vector<Reference> references;
+    bool at_opening_line_end() const { return structure.opening_line && line_tail.empty(); }
     bool operator==(Context const&) const = default;
 };
 struct Prompt {
     std::string instructions, context, cursor;
     std::uint32_t output_tokens = 128;
-    std::string edit_start, edit_end;
+    bool multiline = false;
     std::vector<std::pair<std::string, std::string>> examples;
 };
 enum class Eagerness { Conservative, Balanced, Proactive };
 struct PromptSettings {
     struct Example {
-        std::string before, editable, after, response;
+        std::string prefix, suffix, response;
         bool operator==(Example const&) const = default;
     };
     std::string instructions;
     std::array<std::string, 3> policies;
     std::string document_prefix;
     std::vector<Example> examples;
-    std::string region_name, before_edit, after_edit;
+    std::string suffix_label;
     bool operator==(PromptSettings const&) const = default;
 };
 std::optional<std::string> validate_prompt_settings(PromptSettings const&);
 Budget make_budget(std::size_t context_bytes, std::uint32_t output_tokens);
 Context capture(std::u32string_view source, std::size_t caret,
     std::span<std::u32string_view const> preceding = {}, Budget budget = {},
-    std::span<std::u32string_view const> following = {}, std::string_view separator = "\n\n");
+    std::span<std::u32string_view const> following = {}, std::string_view separator = "\n\n",
+    Structure structure = {});
+bool eligible(Context const&);
+inline constexpr std::size_t multiline_feature_count = 23;
+std::array<double, multiline_feature_count> multiline_features(Context const&);
+bool request_multiline(Context const&);
 Prompt make_prompt(Context const&, PromptSettings const&, Budget budget = {}, Eagerness eagerness = Eagerness::Balanced);
-// The client owns the replacement range. The model returns only its new text.
-std::string_view editable_suffix(Context const&);
-struct EditMarkers { std::string start, end; };
-EditMarkers edit_markers(Context const&, PromptSettings const&);
+std::optional<std::string_view> typed_since(Context const& earlier, Context const& current);
 
 // Expected text comes from the captured source, never from the model.
 struct Edit {
@@ -60,7 +81,9 @@ struct Edit {
 struct Change {
     std::size_t before_begin, before_end, after_begin, after_end;
 };
-std::optional<Edit> decode_edit_response(std::u32string_view, Context const&, Budget budget = {});
+std::size_t suffix_coverage(std::u32string_view suggestion, std::u32string_view tail);
+std::optional<Edit> make_edit(std::u32string_view, Context const&, Budget budget = {});
+std::optional<std::size_t> first_boundary(std::u32string_view, Context const&, bool multiline);
 std::vector<Change> diff(Edit const&);
 Edit prefix_edit(Edit const&, std::size_t accepted_characters);
 

@@ -35,6 +35,7 @@ namespace winrt::Folia {
         std::filesystem::path path;
         const std::string referenceKey;
         std::string chatId, chatTitle;
+        std::chrono::steady_clock::time_point lastActivated = std::chrono::steady_clock::now();
         bool kept = false;
     };
 

@@ -495,6 +495,12 @@
     <ClCompile Include="..\ai\completion\edit.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
+    <ClCompile Include="..\ai\completion\multiline.cpp">
+      <Filter>AI Completion</Filter>
+    </ClCompile>
+    <ClCompile Include="completion\CompletionWorkspaceContext.cpp">
+      <Filter>AI Completion</Filter>
+    </ClCompile>
     <ClCompile Include="..\ai\agent\Agent.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>

@@ -35,6 +35,7 @@ target_sources(folia_ai
         agent/ToolOutput.cpp
         completion/completion.cpp
         completion/edit.cpp
+        completion/multiline.cpp
         providers/ModelAdapter.cpp
         providers/ModelCodec.cpp
         providers/ModelTypes.cpp

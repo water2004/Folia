@@ -123,6 +123,7 @@ namespace winrt::Folia {
     void WorkspaceDocuments::Activate(std::uint64_t id) {
         auto document = Find(id);
         if (!document) throw std::out_of_range("Workspace document is not open");
+        document->lastActivated = std::chrono::steady_clock::now();
         active_ = std::move(document);
     }
 

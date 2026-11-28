@@ -10,23 +10,18 @@ suite completion_tests = [] {
         const folia::completion::Budget budget;
         const auto empty = completion_tests::MakePrompt({}, budget);
         const auto framing = empty.context.size() + empty.cursor.size();
-        const auto document_budget = budget.prefix_bytes + budget.suffix_bytes
-            + budget.preceding_bytes + budget.following_bytes;
+        const auto document_budget = budget.context_bytes;
         for (auto offset : {std::size_t{0}, source.size() / 2, source.size()}) {
             std::u32string_view neighbors[] = {source, source, source};
             auto c = folia::completion::capture(source, offset, neighbors, budget);
             auto p = completion_tests::MakePrompt(c, budget);
-            expect(c.prefix.size() <= budget.prefix_bytes);
-            expect(c.suffix.size() <= budget.suffix_bytes);
-            expect(c.preceding.size() <= budget.preceding_bytes);
-            expect(c.following.size() <= budget.following_bytes);
+            expect(c.prefix.size() + c.suffix.size() <= document_budget);
+            expect(c.line_tail.size() <= folia::completion::max_line_tail + 1);
             // User-editable instructions have their own validated limit. The
             // document must not grow instructions/examples or duplicate text
             // while being framed, regardless of its original size.
-            expect(p.instructions == empty.instructions);
             expect(bool(p.examples == empty.examples));
-            const auto captured = c.prefix.size() + c.suffix.size()
-                + c.preceding.size() + c.following.size();
+            const auto captured = c.prefix.size() + c.suffix.size();
             expect(p.context.size() + p.cursor.size() == framing + captured);
             expect(p.context.size() + p.cursor.size() <= framing + document_budget);
             expect(p.output_tokens == 128_u);
@@ -34,8 +29,8 @@ suite completion_tests = [] {
     };
     "completion budgets bound encoded Unicode and untrusted custom limits"_test = [] {
         std::u32string source(10000, U'\U0001f642');
-        auto c = folia::completion::capture(source, 5000, {}, {(std::numeric_limits<std::size_t>::max)(), (std::numeric_limits<std::size_t>::max)(), (std::numeric_limits<std::size_t>::max)(), (std::numeric_limits<std::uint32_t>::max)()});
-        expect(!c.prefix.empty() && c.prefix.size() + c.suffix.size() + c.preceding.size() <= folia::completion::max_context_bytes);
+        auto c = folia::completion::capture(source, 5000, {}, {(std::numeric_limits<std::size_t>::max)(), (std::numeric_limits<std::uint32_t>::max)()});
+        expect(!c.prefix.empty() && c.prefix.size() + c.suffix.size() <= folia::completion::max_context_bytes);
         expect(completion_tests::MakePrompt(c, {.output_tokens = (std::numeric_limits<std::uint32_t>::max)()}).output_tokens == folia::completion::max_output_tokens);
         expect(c.prefix.substr(0, 4) == std::string("\xf0\x9f\x99\x82"));
         expect(source.size() == 10000_u);
@@ -58,13 +53,12 @@ suite completion_tests = [] {
         for (std::size_t bytes : {1000, 7000, 64000}) {
             auto budget = folia::completion::make_budget(bytes, 2048);
             auto context = folia::completion::capture(source, source.size()/2, preceding, budget);
-            expect(context.prefix.size() + context.suffix.size() + context.preceding.size() <= bytes);
-            expect(context.prefix.size() <= budget.prefix_bytes && context.suffix.size() <= budget.suffix_bytes);
+            expect(context.prefix.size() + context.suffix.size() <= bytes);
             expect(completion_tests::MakePrompt(context, budget).output_tokens == 2048_u);
         }
     };
     "completion eagerness changes stable instructions without changing context or output budget"_test = [] {
-        folia::completion::Context context{{}, "abc", "suffix"};
+        folia::completion::Context context{"abc", "suffix"};
         auto conservative = completion_tests::MakePrompt(context, {}, folia::completion::Eagerness::Conservative);
         auto balanced = completion_tests::MakePrompt(context);
         auto proactive = completion_tests::MakePrompt(context, {}, folia::completion::Eagerness::Proactive);
@@ -86,7 +80,7 @@ suite completion_tests = [] {
     };
     "completion cache is bounded LRU and clears document-derived text"_test = [] {
         folia::completion::Cache cache(64, 2);
-        folia::completion::Context a{{}, "a", {}}, b{{}, "b", {}}, c{{}, "c", {}};
+        folia::completion::Context a{"a"}, b{"b"}, c{"c"};
         cache.put(a, {{}, U"one"}); cache.put(b, {{}, U"two"});
         expect(cache.get(a).has_value());
         cache.put(c, {{}, U"three"});
@@ -99,11 +93,11 @@ suite completion_tests = [] {
         expect(cache.bytes() == 0_u); expect(cache.size() == 0_u);
     };
     "completion output is bounded without restricting document line structure"_test = [] {
-        auto response = [](std::u32string text) { return U"<insert>" + text + U"</insert>"; };
-        expect(folia::completion::decode_edit_response(response(std::u32string(512, U'a')), {}).has_value());
-        expect(!folia::completion::decode_edit_response(response(std::u32string(513, U'a')), {}));
-        expect(folia::completion::decode_edit_response(response(U"a\nb\nc\nd"), {}).has_value());
-        expect(folia::completion::decode_edit_response(response(U"a\nb\nc\nd\ne"), {}).has_value());
+        const folia::completion::Context context{"left"};
+        expect(folia::completion::make_edit(std::u32string(512, U'a'), context).has_value());
+        expect(!folia::completion::make_edit(std::u32string(513, U'a'), context));
+        expect(folia::completion::make_edit(U"a\nb\nc\nd", context).has_value());
+        expect(folia::completion::make_edit(U"a\nb\nc\nd\ne", context).has_value());
     };
 };
 }

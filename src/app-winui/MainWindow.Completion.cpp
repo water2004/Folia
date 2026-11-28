@@ -4,6 +4,7 @@
 #include "MainWindow.xaml.h"
 #include "localization/Localization.h"
 #include "windows/completion/CompletionHttpTransport.h"
+#include "completion/CompletionWorkspaceContext.h"
 
 namespace winrt::Folia::implementation {
 namespace {
@@ -30,16 +31,23 @@ void MainWindow::ConfigureInlineCompletion(folia::platform::completion::Completi
             auto [model, provider] = models::Resolve(appSettings.completionModelId);
             ApplyModelRoute(config, model, provider, appSettings.completion.reasoningEffort);
             transport = [id = appSettings.completionModelId, effort = appSettings.completion.reasoningEffort]
-                (auto const& initial, auto const& prompt, std::stop_token stop) {
+                (auto const& initial, auto const& prompt, std::stop_token stop, auto const& observe) {
                 auto [currentModel, currentProvider] = models::Resolve(id);
                 auto request = initial;
                 ApplyModelRoute(request, currentModel, currentProvider, effort);
-                return folia::platform::completion::RequestCompletionHttp(request, prompt, stop, models::ProfileKey(currentProvider));
+                return folia::platform::completion::RequestCompletionHttp(request, prompt, stop,
+                    models::ProfileKey(currentProvider), std::chrono::seconds(15), observe);
             };
         } catch (std::exception const& error) {
             UpdateCompletionStatus(CompletionState::Failed, error.what());
             return;
         }
+    }
+    winrt::Folia::InlineCompletionController::References references;
+    if (config.openTabContext) {
+        references = [this, index = winrt::Folia::CompletionWorkspaceContext{}](auto& context) mutable {
+            index.Append(context, workspaceDocuments, folderExplorer.RootPath());
+        };
     }
     inlineCompletion = std::make_shared<winrt::Folia::InlineCompletionController>(editorSession(), config,
         DispatcherQueue(), [this](auto const& command) {
@@ -47,7 +55,7 @@ void MainWindow::ConfigureInlineCompletion(folia::platform::completion::Completi
             return ExecuteEditorCommand(command);
         },
         [this] { RenderEditorSurface(); }, [this](auto state, std::string const& text) { UpdateCompletionStatus(state, text); },
-        std::move(transport));
+        std::move(transport), std::move(references));
     inlineCompletion->SetFocused(EditorSurface().FocusState() != Microsoft::UI::Xaml::FocusState::Unfocused && !SettingsActive());
     textInputController.SetCompositionChanged([this](bool composing) {
         if (inlineCompletion) { inlineCompletion->CompositionChanged(composing); RenderEditorSurface(); }

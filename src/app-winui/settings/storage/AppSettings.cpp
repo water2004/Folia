@@ -140,6 +140,7 @@ namespace winrt::Folia
                 settings.completion.contextKB = static_cast<std::uint32_t>(completion.GetNamedNumber(L"contextKB", 7));
                 settings.completion.outputTokens = static_cast<std::uint32_t>(completion.GetNamedNumber(L"outputTokens", 128));
                 settings.completion.explicitPromptCache = completion.GetNamedBoolean(L"explicitPromptCache", false);
+                settings.completion.openTabContext = completion.GetNamedBoolean(L"openTabContext", false);
                 try {
                     if (completion.HasKey(L"prompt"))
                         settings.completion.prompt = ParseCompletionPromptSettings(completion.GetNamedObject(L"prompt"));
@@ -214,6 +215,7 @@ namespace winrt::Folia
             completion.Insert(L"contextKB", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.contextKB));
             completion.Insert(L"outputTokens", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.outputTokens));
             completion.Insert(L"explicitPromptCache", Windows::Data::Json::JsonValue::CreateBooleanValue(settings.completion.explicitPromptCache));
+            completion.Insert(L"openTabContext", Windows::Data::Json::JsonValue::CreateBooleanValue(settings.completion.openTabContext));
             if (settings.completion.prompt)
                 completion.Insert(L"prompt", SerializeCompletionPromptSettings(*settings.completion.prompt));
             root.Insert(L"completion", completion);

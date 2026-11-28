@@ -42,7 +42,7 @@ std::string ValidateCompletionConfig(CompletionConfig const& config) {
     return {};
 }
 struct CompletionService::State {
-    struct Job { CompletionConfig config; folia::completion::Prompt prompt; Deliver deliver; std::stop_source stop; };
+    struct Job { CompletionConfig config; folia::completion::Prompt prompt; Deliver deliver; Observe observe; std::stop_source stop; };
     std::mutex mutex;
     std::condition_variable wake;
     std::optional<Job> pending;
@@ -51,8 +51,8 @@ struct CompletionService::State {
     bool closing = false;
 };
 CompletionService::CompletionService(Transport transport) : state_(std::make_shared<State>()) {
-    state_->transport = transport ? std::move(transport) : [](auto const& config, auto const& prompt, auto stop) {
-        return RequestCompletionHttp(config, prompt, stop, {});
+    state_->transport = transport ? std::move(transport) : [](auto const& config, auto const& prompt, auto stop, auto const& observe) {
+        return RequestCompletionHttp(config, prompt, stop, {}, std::chrono::seconds(15), observe);
     };
     std::thread([state = state_] {
         while (true) {
@@ -64,7 +64,7 @@ CompletionService::CompletionService(Transport transport) : state_(std::make_sha
                 job = std::move(state->pending); state->pending.reset(); state->active = job->stop;
             }
             CompletionResult result;
-            try { result = state->transport(job->config, job->prompt, job->stop.get_token()); }
+            try { result = state->transport(job->config, job->prompt, job->stop.get_token(), job->observe); }
             catch (std::exception const& e) { result.error = e.what(); }
             catch (...) { result.error = "Completion failed"; }
             if (!job->stop.stop_requested()) try { job->deliver(std::move(result)); } catch (...) {}
@@ -81,10 +81,10 @@ void CompletionService::Cancel() {
     { std::lock_guard lock(state_->mutex); state_->pending.reset(); stop = state_->active; }
     stop.request_stop();
 }
-void CompletionService::Submit(CompletionConfig config, folia::completion::Prompt prompt, Deliver deliver) {
+void CompletionService::Submit(CompletionConfig config, folia::completion::Prompt prompt, Deliver deliver, Observe observe) {
     Cancel();
     { std::lock_guard lock(state_->mutex);
-      state_->pending = State::Job{std::move(config), std::move(prompt), std::move(deliver), {}}; }
+      state_->pending = State::Job{std::move(config), std::move(prompt), std::move(deliver), std::move(observe), {}}; }
     state_->wake.notify_one();
 }
 }

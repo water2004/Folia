@@ -20,6 +20,7 @@ struct CompletionConfig {
     std::optional<std::uint32_t> modelOutputLimit;
     bool explicitThinkingToggle = false;
     ai::CacheDialect cacheDialect = ai::CacheDialect::Custom;
+    bool openTabContext = false;
     bool operator==(CompletionConfig const&) const = default;
 };
 struct CompletionResult {
@@ -36,12 +37,14 @@ std::string ValidateCompletionConfig(CompletionConfig const&);
 class CompletionService {
 public:
     using Deliver = std::function<void(CompletionResult)>;
-    using Transport = std::function<CompletionResult(CompletionConfig const&, folia::completion::Prompt const&, std::stop_token)>;
+    using Observe = std::function<void(std::u32string_view)>;
+    using Transport = std::function<CompletionResult(CompletionConfig const&, folia::completion::Prompt const&,
+        std::stop_token, Observe const&)>;
     explicit CompletionService(Transport transport = {});
     ~CompletionService();
     CompletionService(CompletionService const&) = delete;
     CompletionService& operator=(CompletionService const&) = delete;
-    void Submit(CompletionConfig, folia::completion::Prompt, Deliver);
+    void Submit(CompletionConfig, folia::completion::Prompt, Deliver, Observe = {});
     void Cancel();
 private:
     struct State;

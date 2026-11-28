@@ -3,7 +3,6 @@
 #include "../support/DocumentControllerFixture.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
-#include "../support/CompletionReply.h"
 
 import folia.markdown.utf;
 import folia.markdown.instrumentation;
@@ -55,15 +54,14 @@ namespace {
     using namespace folia::platform::editor;
     using Access = winrt::Folia::implementation::CompletionWindowTestAccess;
 
-    using completion_tests::Reply;
     struct CompletionWindow {
         Window window = winrt::Folia::implementation::App::Current()->CreateMainWindow();
         std::shared_ptr<std::atomic<int>> requests = std::make_shared<std::atomic<int>>(0);
-        explicit CompletionWindow(std::u32string text = U"ac{a}{b}", std::u32string old = {}) {
+        explicit CompletionWindow(std::u32string text = U"ac{a}{b}") {
             window.Activate();
             Pump([&] { return window.Content().as<FrameworkElement>().IsLoaded(); });
-            Access::Configure(window, [count = requests, text = std::move(text), old = std::move(old)](auto const&, auto const& prompt, auto) {
-                ++*count; return CompletionResult{Reply(prompt, text, old)};
+            Access::Configure(window, [count = requests, text = std::move(text)](auto const&, auto const&, auto, auto const&) {
+                ++*count; return CompletionResult{text};
             });
         }
         ~CompletionWindow() { Access::Close(window); }
@@ -229,24 +227,26 @@ namespace {
             auto owner = f.Session().Selection().active.container_id;
             f.Session().SetSelection(folia::TextSelection::caret({owner, 1}));
             Access::AI(f.window)->Cancel();
-            expect(Access::Keyboard(f.window).InsertSnippetReplacing(owner, {1, 2}, U"\\frac{${1:a}}{${2:b}}$0"));
+            expect(Access::Keyboard(f.window).InsertSnippetReplacing(owner, {1, 2}, U"\\frac{${1:a}}{${2:}}$0"));
             Access::Type(f.window, U"x");
             expect(Access::Keyboard(f.window).HasSnippetSession());
             f.Ready();
             expect(Access::Key(f.window, {.key = EditorKey::Tab}));
-            expect(f.Session().TextUtf8() == "$\\frac{x+1}{b}$");
+            expect(f.Session().TextUtf8() == "$\\frac{x+1}{}$");
             expect(Access::Key(f.window, {.key = EditorKey::Tab}));
-            expect(bool(f.Session().SelectedSource() == U"b"));
+            const auto selection = f.Session().Selection();
+            const auto source = f.Session().EditableSource(owner);
+            expect(source && selection.is_caret() && selection.active.source_offset == source->find(U"{}") + 1);
             expect(Access::Key(f.window, {.key = EditorKey::Tab, .shift = true}));
             expect(!Access::AI(f.window)->Active());
         };
         "AI edits crossing snippet arguments retire their obsolete tab stops"_test = [] {
-            CompletionWindow f(U"+1}{c}", U"}{b}");
+            CompletionWindow f(U"+1}{c}");
             f.Session().SetText(L"$x$");
             auto owner = f.Session().Selection().active.container_id;
             f.Session().SetSelection(folia::TextSelection::caret({owner, 1}));
             Access::AI(f.window)->Cancel();
-            expect(Access::Keyboard(f.window).InsertSnippetReplacing(owner, {1, 2}, U"\\frac{${1:a}}{${2:b}}$0"));
+            expect(Access::Keyboard(f.window).InsertSnippetReplacing(owner, {1, 2}, U"\\frac{${1:a}}{${2:}}$0"));
             Access::Type(f.window, U"x"); f.Ready();
             expect(Access::Key(f.window, {.key = EditorKey::Tab}));
             expect(f.Session().TextUtf8() == "$\\frac{x+1}{c}$");

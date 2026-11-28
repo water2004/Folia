@@ -366,6 +366,8 @@
   <data name="AIReasoning" xml:space="preserve"><value>推理力度</value></data>
   <data name="AIReasoningDefault" xml:space="preserve"><value>服务默认</value></data>
   <data name="AIContextKB" xml:space="preserve"><value>上下文大小（KB，1–64）</value></data>
+  <data name="AICompletionOpenTabs" xml:space="preserve"><value>参考打开的文档</value></data>
+  <data name="AICompletionOpenTabsDescription" xml:space="preserve"><value>将当前工作区内其他已打开的 Markdown 文档中的相关片段发送给补全模型。</value></data>
   <data name="AIOutputTokens" xml:space="preserve"><value>最大输出 token（16–4096）</value></data>
   <data name="AIBudgetInvalid" xml:space="preserve"><value>请输入整数：上下文为 1–64 KB，输出为 16–4096 token。</value></data>
   <data name="AIRequesting" xml:space="preserve"><value>AI：正在生成…</value></data>

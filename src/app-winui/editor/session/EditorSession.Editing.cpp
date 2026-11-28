@@ -186,6 +186,7 @@ namespace winrt::Folia
         {
             ++revision_;
             auto change = core_->editor.take_last_document_change();
+            if (change) RecordCompletionEdits(*change);
             if (!change || change->structural)
             {
                 RefreshCharacterCount();

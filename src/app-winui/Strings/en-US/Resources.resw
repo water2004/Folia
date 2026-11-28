@@ -366,6 +366,8 @@
   <data name="AIReasoning" xml:space="preserve"><value>Reasoning effort</value></data>
   <data name="AIReasoningDefault" xml:space="preserve"><value>Service default</value></data>
   <data name="AIContextKB" xml:space="preserve"><value>Context size (KB, 1–64)</value></data>
+  <data name="AICompletionOpenTabs" xml:space="preserve"><value>Use open documents for predictions</value></data>
+  <data name="AICompletionOpenTabsDescription" xml:space="preserve"><value>Send relevant excerpts from other open Markdown documents in this workspace to the configured prediction model.</value></data>
   <data name="AIOutputTokens" xml:space="preserve"><value>Maximum output tokens (16–4096)</value></data>
   <data name="AIBudgetInvalid" xml:space="preserve"><value>Enter whole numbers: 1–64 KB of context and 16–4096 output tokens.</value></data>
   <data name="AIRequesting" xml:space="preserve"><value>AI: generating…</value></data>

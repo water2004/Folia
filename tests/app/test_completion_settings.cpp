@@ -11,15 +11,15 @@ suite completion_settings_tests = [] {
         auto settings = LoadCompletionPromptSettings();
         settings.instructions += " Custom 中文 ${policy}.";
         settings.policies[0] = "Custom conservative rule.";
-        settings.examples = {{"he", "lo", " world", "<insert>l</insert>"}};
+        settings.examples = {{"he", "next line", "llo"}};
         auto json = SerializeCompletionPromptSettings(settings);
         auto reloaded = ParseCompletionPromptSettings(json);
         expect(reloaded == settings);
-        auto first = folia::completion::make_prompt({{}, "$", "$"}, reloaded);
+        auto first = folia::completion::make_prompt({"$", {}, U"$"}, reloaded);
         expect(first.instructions.contains("Custom 中文"));
         expect(first.examples.size() == 1_u);
-        expect(first.examples[0].second == "<insert>l</insert>");
-        auto invalid = json; invalid.Insert(L"instructions", winrt::Windows::Data::Json::JsonValue::CreateStringValue(L"no parameters"));
+        expect(first.examples[0].second == "llo");
+        auto invalid = json; invalid.Insert(L"instructions", winrt::Windows::Data::Json::JsonValue::CreateStringValue(L"${unknown}"));
         expect(throws([&] { (void)ParseCompletionPromptSettings(invalid); }));
     };
     "completion prompt files are editable data with bounded reads and no compiled fallback"_test = [] {

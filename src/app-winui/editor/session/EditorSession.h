@@ -62,6 +62,7 @@ namespace winrt::Folia
             std::wstring baseDirectory;
             std::unordered_map<std::uint64_t, float> tableScrollOffsets;
             std::size_t characterCount = 0;
+            std::vector<folia::TextPosition> completionEdits;
             std::vector<SearchTarget> searchTargets;
             std::vector<EditorSearchHighlight> searchHighlights;
             std::optional<std::size_t> activeSearchMatch;
@@ -144,6 +145,7 @@ namespace winrt::Folia
         std::optional<std::u32string> EditableSource(folia::NodeId id) const;
         std::optional<folia::TextSelection> WordSelectionAt(folia::TextPosition position) const;
         std::optional<folia::completion::Context> CaptureCompletionContext(folia::completion::Budget budget = {}) const;
+        std::vector<std::string> CompletionExcerpts(std::size_t limit) const;
         std::optional<EditorDocumentInteraction> InteractionAt(folia::TextPosition position) const;
         folia::TextSelection Selection() const;
         folia::InlineStyle ActiveInlineStyle() const;
@@ -179,6 +181,7 @@ namespace winrt::Folia
         void ReleaseRenderBlocksOutside(std::size_t begin, std::size_t end);
         void RefreshCharacterCount();
         bool TryMathBracketEdit(folia::Command const& command);
+        void RecordCompletionEdits(folia::EditorDocumentChange const& change);
         std::optional<std::u32string_view> TextInputSourceView(folia::NodeId containerId) const;
         void RebuildSearchHighlights();
         bool CommitRenderedSearchReplacement(std::span<const folia::RenderedSearchMatch> matches);

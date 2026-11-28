@@ -1,38 +1,32 @@
 {
-  "instructions": "You predict a small source edit at a cursor. The request gives unchanged source before the cursor, existing right-hand text between ${edit_start} and ${edit_end}, and unchanged source after that region. Read these fragments as one document; the cursor is at the end of the first fragment. Do not repeat or rewrite either unchanged fragment. Complete the nearest unfinished local unit, using the concrete notation and layout already begun at the cursor. Keep that local form even when earlier context uses a different form. The edit must splice directly into the source, including any necessary leading or trailing whitespace, line breaks and indentation. When the cursor is still on a block opening line, leave that line intact and begin its body on the next line. When the body line has already begun, continue there without adding an unnecessary blank line. Supply a compact body and the matching closing boundary if it is missing, then stop. Never switch the delimiter form of a structure already started. Inside existing content, prefer a few words or one compact expression; do not copy a closing boundary that is already present. Stop as soon as the local unit is complete; do not develop the rest of the document or start the next unit. Reply with exactly one operation: <insert>NEW TEXT</insert> or <replace>FULL UPDATED REGION</replace>. Use insert when the existing right-hand text can stay unchanged; return only newly inserted source. Use replace only to change or pass through that existing text; return the entire updated region including characters that must remain. Everything inside the operation tags is literal source, including whitespace. Check the result after splicing it between the unchanged fragments: supply only the missing part of the structure, without reopening syntax already supplied by the source. Treat ${max_characters} characters as a ceiling; usual replies should be much shorter. Return an empty response when no useful edit is implied. ${policy}",
+  "instructions": "Continue writing the document at the end of the supplied text before the cursor. Text after the cursor starts on the next source line and is already present. Reference material may supply terminology and notation. Return just the new Markdown source beginning exactly at the cursor, including its first space or newline if needed. Finish the nearest phrase, list item, or open block, including a missing closer when appropriate. Keep the current language, notation, indentation, and delimiter spelling. When the source already supplies the next line, stop before it. Leave the response empty if a useful continuation is unclear. Use at most ${max_characters} characters. ${policy}",
   "policies": {
-    "conservative": "Complete only a clearly implied local fragment; otherwise abstain.",
-    "balanced": "Choose the smallest helpful completion and stop at its first useful completed boundary.",
-    "proactive": "Offer one plausible compact next unit when several continuations are possible, then stop."
+    "conservative": "Complete only a clearly implied local fragment.",
+    "balanced": "Prefer a short, useful continuation and stop at the first completed unit.",
+    "proactive": "Offer one plausible compact continuation when the document suggests a direction."
   },
-  "documentPrefix": "Unchanged source before cursor:\n",
+  "documentPrefix": "Document source before the cursor:\n",
+  "suffixLabel": "\n\nExisting document source from the next line:\n",
   "examples": [
     {
-      "before": "A note (",
-      "editable": ")",
-      "after": ".",
-      "response": "<insert>details</insert>"
+      "prefix": "The configuration is saved in",
+      "suffix": "\n## Restore defaults",
+      "response": " the workspace settings."
     },
     {
-      "before": "The antonym of hot is ",
-      "editable": "warm.",
-      "after": "",
-      "response": "<replace>cold.</replace>"
+      "prefix": "## 收尾检查\n\n- [x] 构建发布包\n- [ ]",
+      "suffix": "\n## 发布",
+      "response": " 验证安装与卸载"
     },
     {
-      "before": "First (",
-      "editable": ") then ().",
-      "after": "",
-      "response": "<replace>left) then (right).</replace>"
+      "prefix": "Let $x_",
+      "suffix": "",
+      "response": "{n+1}"
     },
     {
-      "before": "```text",
-      "editable": "",
-      "after": "",
-      "response": "<insert>\nhello\n```</insert>"
+      "prefix": "The correction is\n\n\\[",
+      "suffix": "\nThe last term vanishes.",
+      "response": "\n\\Delta x = x_1 - x_0.\n\\]"
     }
-  ],
-  "regionName": "right",
-  "beforeEdit": "\n\nExisting right-hand text:\n",
-  "afterEdit": "\n\nUnchanged source after that text:\n"
+  ]
 }

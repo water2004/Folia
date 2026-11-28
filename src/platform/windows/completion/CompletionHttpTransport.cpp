@@ -9,7 +9,7 @@ import folia.ai.providers;
 
 namespace folia::platform::completion {
 CompletionResult RequestCompletionHttp(CompletionConfig const& config, folia::completion::Prompt const& prompt,
-    std::stop_token stop, std::wstring key, std::chrono::milliseconds inactivityTimeout) {
+    std::stop_token stop, std::wstring key, std::chrono::milliseconds inactivityTimeout, CompletionService::Observe const& observe) {
     using namespace folia::ai;
     if (auto validation = ValidateCompletionConfig(config); !validation.empty()) throw std::runtime_error(validation);
     ModelRequest model; model.model = config.model; model.maxOutputTokens = prompt.output_tokens; model.stream = true;
@@ -32,7 +32,9 @@ CompletionResult RequestCompletionHttp(CompletionConfig const& config, folia::co
         add(MessageRole::User, prompt.context + prompt.cursor);
     }
     auto request = BuildRequest(protocol, model, {.explicitThinkingToggle = config.explicitThinkingToggle, .cache = config.cacheDialect});
-    auto result = models::Request(config.baseUrl, protocol, request, std::move(key), stop, {}, inactivityTimeout, config.fullUrl);
+    models::TextDelta delta;
+    if (observe) delta = [&](std::string_view text) { observe(folia::utf8_to_cps(text)); };
+    auto result = models::Request(config.baseUrl, protocol, request, std::move(key), stop, delta, inactivityTimeout, config.fullUrl);
     if (stop.stop_requested()) return {};
     CompletionResult output;
     for (auto const& part : result.message.content) if (part.kind == ContentKind::Text) output.text += folia::utf8_to_cps(part.text);

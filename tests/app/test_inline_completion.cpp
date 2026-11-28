@@ -2,7 +2,7 @@
 #include "support/CompletionPromptSettings.h"
 #include "support/folia_test.hpp"
 #include "completion/InlineCompletionController.h"
-#include "support/CompletionReply.h"
+#include "completion/CompletionWorkspaceContext.h"
 #include "editor/rendering/layout/EditorContentPreparation.h"
 import folia.markdown.instrumentation;
 import folia.markdown.block_source;
@@ -11,7 +11,6 @@ import folia.markdown.utf;
 namespace {
 using namespace boost::ut;
 using namespace winrt::Folia;
-using completion_tests::Reply;
 bool Pump(std::function<bool()> done, std::chrono::milliseconds timeout = std::chrono::seconds(3)) {
     auto end = std::chrono::steady_clock::now() + timeout;
     while (!done() && std::chrono::steady_clock::now() < end) {
@@ -28,7 +27,7 @@ struct Fixture {
     std::string error;
     std::vector<CompletionState> states;
     ~Fixture() { controller.reset(); }
-    Fixture(std::u32string proposal = U" hello world", bool source = false, CompletionService::Transport transport = {}, std::u32string old = {}) {
+    Fixture(std::u32string proposal = U" hello world", bool source = false, CompletionService::Transport transport = {}) {
         session.SetText(L"abc");
         if (source) session.EnterSourceMode();
         auto owner = session.RenderModel().blocks.front().source_span.container_id;
@@ -38,8 +37,8 @@ struct Fixture {
             winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread(),
             [this](auto const& command) { return Execute(command); }, [] {},
             [this](CompletionState state, auto const& value) { states.push_back(state); if (state == CompletionState::Failed) error = value; },
-            [this, proposal = std::move(proposal), old = std::move(old), transport = std::move(transport)](auto const& config, auto const& prompt, auto stop) {
-                ++requests; return transport ? transport(config, prompt, stop) : CompletionResult{Reply(prompt, proposal, old)};
+            [this, proposal = std::move(proposal), transport = std::move(transport)](auto const& config, auto const& prompt, auto stop, auto const& observe) {
+                ++requests; return transport ? transport(config, prompt, stop, observe) : CompletionResult{proposal};
             });
         controller->SetFocused(true);
     }
@@ -65,6 +64,8 @@ suite inline_completion_tests = [] {
             f.Type(U"$$"); expect(f.Wait());
             auto before = f.session.TextUtf8(); auto selection = f.session.Selection();
             folia::reset_core_operation_counters();
+            expect(f.controller->Accept(false));
+            expect(f.controller->Active());
             expect(f.controller->Accept(false)); f.controller->Cancel();
             auto counts = folia::read_core_operation_counters();
             expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
@@ -77,7 +78,9 @@ suite inline_completion_tests = [] {
             for (std::size_t i = 0; i < model.blocks.size(); ++i)
                 expect(reloaded.RenderModel().blocks[i].kind == model.blocks[i].kind);
             expect(f.Execute({.kind = folia::CommandKind::Undo}));
+            expect(f.Execute({.kind = folia::CommandKind::Undo}));
             expect(f.session.TextUtf8() == before && f.session.Selection() == selection);
+            expect(f.Execute({.kind = folia::CommandKind::Redo}));
             expect(f.Execute({.kind = folia::CommandKind::Redo}));
             expect(f.session.TextUtf8() == saved && f.session.Selection() == selected);
         }
@@ -93,12 +96,43 @@ suite inline_completion_tests = [] {
             f.session.SetSelection(folia::TextSelection::caret({owner, 2}));
             folia::reset_core_operation_counters();
             auto c = f.session.CaptureCompletionContext(); expect(fatal(c.has_value()));
-            expect(c->preceding.find("nearby intent") != std::string::npos);
-            expect(c->prefix == "x_");
-            if (sourceMode) expect(c->preceding == "nearby intent\none\ntwo\nthree\nfour\n");
+            expect(c->prefix.find("nearby intent") != std::string::npos);
+            expect(c->prefix.ends_with("x_"));
+            if (sourceMode) expect(c->prefix == "nearby intent\none\ntwo\nthree\nfour\nx_");
             auto counts = folia::read_core_operation_counters();
             expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
         }
+    };
+    "completion references rank loaded Markdown within the selected workspace"_test = [] {
+        WorkspaceDocuments workspace;
+        workspace.Keep(workspace.Active()->id);
+        const auto root = std::filesystem::current_path() / L"completion-workspace-fixture";
+        auto add = [&](std::filesystem::path path, wchar_t const* text, bool loaded = true) {
+            auto item = workspace.Open(std::move(path), WorkspaceOpenMode::Keep).document;
+            item->editor->session.SetText(text);
+            item->editor->loaded = loaded;
+            return item;
+        };
+        auto matching = add(root / L"notes" / L"matrix.md", L"矩阵 线性变换 特征值");
+        add(root / L"notes.txt", L"矩阵");
+        add(root / L"unloaded.md", L"矩阵", false);
+        add(root.parent_path() / L"outside.md", L"矩阵");
+        CompletionWorkspaceContext index;
+        auto references = [&](std::string_view prefix) {
+            folia::completion::Context context{std::string(prefix)};
+            index.Append(context, workspace, root);
+            return context.references;
+        };
+        auto matches = references("矩阵");
+        expect(fatal(matches.size() == 1_u));
+        expect(matches.front().label == "From notes/matrix.md");
+        expect(matches.front().kind == folia::completion::ReferenceKind::Similar);
+        matching->editor->session.SetText(L"Updated terminology");
+        expect(references("矩阵").empty());
+        auto linked = references("[example](notes/matrix.md)");
+        expect(fatal(linked.size() == 1_u));
+        expect(linked.front().kind == folia::completion::ReferenceKind::Related);
+        expect(linked.front().source == "Updated terminology");
     };
     "literal completion replies preserve leading newlines and source suffixes through undo"_test = [] {
         for (bool sourceMode : {false, true}) {
@@ -138,8 +172,8 @@ suite inline_completion_tests = [] {
         for (bool selected : {false, true}) {
             Fixture f;
             auto owner = f.session.Selection().active.container_id;
-            f.session.SetSelection({{owner, selected ? 1u : 2u, folia::TextAffinity::Downstream},
-                {owner, 2, folia::TextAffinity::Upstream}});
+            f.session.SetSelection({{owner, selected ? 1u : 3u, folia::TextAffinity::Downstream},
+                {owner, 3, folia::TextAffinity::Upstream}});
             f.controller->Cancel();
             if (!selected) expect(f.session.CaptureCompletionContext().has_value());
             f.Type(U"x"); expect(f.Wait()); expect(f.requests.load() == 1);
@@ -147,12 +181,12 @@ suite inline_completion_tests = [] {
         }
     };
     "AI edits reuse existing delimiters and preserve exact source and caret through undo"_test = [] {
-        for (auto markdown : {L"abc OLD rest", L"$abc OLD rest$", L"$$\nabc OLD rest\n$$", L"```rust\nabc OLD rest\n```"}) {
-            Fixture f(U"new", false, {}, U"OLD");
+        for (auto markdown : {L"abc);", L"$abc);$", L"$$\nabc);\n$$", L"```rust\nabc);\n```"}) {
+            Fixture f(U"new)");
             f.session.SetText(markdown);
             auto owner = f.session.Selection().active.container_id;
             auto text = *f.session.EditableSource(owner);
-            const auto at = text.find(U"OLD"); expect(fatal(at != text.npos));
+            const auto at = text.find(U");"); expect(fatal(at != text.npos));
             f.session.SetSelection(folia::TextSelection::caret({owner, at})); f.controller->Cancel();
             f.Type(U"x"); expect(f.Wait());
             const auto original = f.session.TextUtf8(); const auto before = f.session.Selection();
@@ -166,12 +200,11 @@ suite inline_completion_tests = [] {
             expect(f.session.Selection() == after);
             auto counts = folia::read_core_operation_counters();
             expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
-            expect(f.session.TextUtf8().find("new") != std::string::npos);
-            expect(f.session.TextUtf8().find("OLD") == std::string::npos);
+            expect(f.session.TextUtf8().find("new);") != std::string::npos);
             expect(f.Execute({.kind = folia::CommandKind::Undo}));
             expect(f.session.TextUtf8() == original);
         }
-        Fixture f(U"a}{b}", false, {}, U"}{}"); f.session.SetText(L"$\\frac{}{}$");
+        Fixture f(U"a}{b}"); f.session.SetText(L"$\\frac{}{}$");
         auto owner = f.session.Selection().active.container_id;
         f.session.SetSelection(folia::TextSelection::caret({owner, 7})); f.controller->Cancel();
         f.Type(U"x"); expect(f.Wait());
@@ -179,16 +212,16 @@ suite inline_completion_tests = [] {
         expect(f.controller->Accept(false)); f.controller->Cancel();
         expect(f.session.TextUtf8().find("\\frac{xa}{b}") != std::string::npos);
     };
-    "source mode AI replacement and deletion keep the original caret in history"_test = [] {
-        for (auto replacement : {U"new", U""}) {
-            Fixture f(replacement, true, {}, U"OLD");
-            f.session.SetText(L"abc OLD rest"); f.session.EnterSourceMode();
+    "source mode completion coverage keeps the original caret in history"_test = [] {
+        for (auto response : {U"new", U"new);"}) {
+            Fixture f(response, true);
+            f.session.SetText(L"abc );\r\nrest"); f.session.EnterSourceMode();
             auto owner = f.session.Selection().active.container_id;
             f.session.SetSelection(folia::TextSelection::caret({owner, 4})); f.controller->Cancel();
             f.Type(U"x"); expect(f.Wait());
             auto original = f.session.TextUtf8(); auto before = f.session.Selection();
             expect(f.controller->Accept(false)); f.controller->Cancel();
-            auto accepted = f.session.TextUtf8(); expect(accepted.find("OLD") == std::string::npos);
+            auto accepted = f.session.TextUtf8(); expect(accepted == "abc xnew);\r\nrest");
             expect(f.Execute({.kind = folia::CommandKind::Undo}));
             expect(f.session.TextUtf8() == original); expect(f.session.Selection() == before);
             expect(f.Execute({.kind = folia::CommandKind::Redo})); expect(f.session.TextUtf8() == accepted);
@@ -210,9 +243,9 @@ suite inline_completion_tests = [] {
     };
     "completion activity distinguishes suggestions empty output failures and token limits"_test = [] {
         for (auto terminal : {CompletionState::Ready, CompletionState::Empty, CompletionState::Failed, CompletionState::BudgetExhausted}) {
-            Fixture f({}, false, [terminal](auto const&, auto const& prompt, auto) {
+            Fixture f({}, false, [terminal](auto const&, auto const&, auto, auto const&) {
                 CompletionResult result;
-                if (terminal == CompletionState::Ready) result.text = Reply(prompt, U"next");
+                if (terminal == CompletionState::Ready) result.text = U"next";
                 if (terminal == CompletionState::Failed) result.error = "fixture failure";
                 result.truncated = terminal == CompletionState::BudgetExhausted;
                 return result;
@@ -227,10 +260,10 @@ suite inline_completion_tests = [] {
     };
     "completion cancellation stops activity and late responses cannot restore it"_test = [] {
         std::atomic<bool> cancelled = false;
-        Fixture f({}, false, [&](auto const&, auto const& prompt, std::stop_token stop) {
+        Fixture f({}, false, [&](auto const&, auto const&, std::stop_token stop, auto const&) {
             std::mutex mutex; std::unique_lock lock(mutex); std::condition_variable_any wake;
             wake.wait(lock, stop, [] { return false; }); cancelled = true;
-            return CompletionResult{Reply(prompt, U"obsolete")};
+            return CompletionResult{U"obsolete"};
         });
         f.Type(U"x"); expect(Pump([&] { return f.requests.load() == 1; }));
         expect(!f.states.empty() && f.states.back() == CompletionState::Requesting);
@@ -238,13 +271,53 @@ suite inline_completion_tests = [] {
         expect(Pump([&] { return cancelled.load(); }));
         expect(!f.controller->Active()); expect(f.states.back() == CompletionState::Idle);
     };
+    "completion publishes a stable line before the stream finishes"_test = [] {
+        std::atomic<bool> finished = false;
+        Fixture f({}, false, [&](auto const&, auto const&, std::stop_token stop, auto const& observe) {
+            observe(U" the next step.\n");
+            std::mutex mutex;
+            std::unique_lock lock(mutex);
+            std::condition_variable_any wake;
+            wake.wait(lock, stop, [] { return false; });
+            finished = true;
+            return CompletionResult{U" the next step.\n"};
+        });
+        f.Type(U"x");
+        expect(f.Wait());
+        expect(!finished.load());
+        expect(f.controller->Accept(false));
+        expect(f.session.TextUtf8() == "abcx the next step.");
+        expect(f.requests.load() == 1_i);
+        f.controller->Cancel();
+        expect(Pump([&] { return finished.load(); }));
+    };
+    "completion reuses a pending request when committed typing matches"_test = [] {
+        std::atomic<bool> release = false;
+        std::mutex mutex;
+        std::condition_variable_any wake;
+        Fixture f({}, false, [&](auto const&, auto const&, std::stop_token stop, auto const&) {
+            std::unique_lock lock(mutex);
+            wake.wait(lock, stop, [&] { return release.load(); });
+            return CompletionResult{U" ready now"};
+        });
+        f.Type(U"x");
+        expect(Pump([&] { return f.requests.load() == 1; }));
+        f.Type(U" ready");
+        release = true;
+        wake.notify_all();
+        expect(f.Wait());
+        expect(f.requests.load() == 1_i);
+        expect(f.controller->Accept(false));
+        f.controller->Cancel();
+        expect(f.session.TextUtf8() == "abcx ready now");
+    };
     "completion worker replaces obsolete requests without delivering cancelled results"_test = [] {
         struct Shared {
             std::atomic<int> started = 0, active = 0, maximum = 0;
             std::mutex mutex; std::condition_variable_any wake;
         };
         auto shared = std::make_shared<Shared>();
-        CompletionService service([shared](auto const& config, auto const&, std::stop_token stop) {
+        CompletionService service([shared](auto const& config, auto const&, std::stop_token stop, auto const&) {
             auto active = ++shared->active;
             shared->maximum.store((std::max)(shared->maximum.load(), active));
             ++shared->started;
@@ -320,7 +393,11 @@ suite inline_completion_tests = [] {
         expect(f.session.TextUtf8().find("()") != std::string::npos); f.controller->Cancel();
     };
     "inline completion accepts multiline Markdown in source view with exact undo"_test = [] {
-        Fixture f(U" one\nsecond", true); f.Type(U"x"); expect(f.Wait());
+        Fixture f(U"\none\nsecond", true);
+        f.session.SetText(L"``"); f.session.EnterSourceMode();
+        auto owner = f.session.RenderModel().blocks.front().source_span.container_id;
+        f.session.SetSelection(folia::TextSelection::caret({owner, 2})); f.controller->Cancel();
+        f.Type(U"`"); expect(f.Wait());
         auto original = f.session.TextUtf8(); auto selection = f.session.Selection();
         expect(f.controller->Accept(false)); f.controller->Cancel();
         expect(f.session.TextUtf8().find("one\nsecond") != std::string::npos);
@@ -379,7 +456,7 @@ suite inline_completion_tests = [] {
         auto context = session.CaptureCompletionContext();
         auto counts = folia::read_core_operation_counters();
         expect(context.has_value());
-        if (context) expect(context->following.find("nested") != std::string::npos);
+        if (context) expect(context->suffix.find("nested") != std::string::npos);
         expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
         auto position = session.Selection().active, anchor = position;
         anchor.source_offset = 3; session.SetSelection(anchor, position);
@@ -389,14 +466,13 @@ suite inline_completion_tests = [] {
         source.SetSelection(folia::TextSelection::caret({owner, 2}));
         auto sourceContext = source.CaptureCompletionContext(); expect(sourceContext.has_value());
         if (sourceContext) {
-            expect(sourceContext->prefix == "th");
-            expect(sourceContext->preceding.find("first") != std::string::npos);
-            expect(sourceContext->preceding.find("second") != std::string::npos);
+            expect(sourceContext->prefix == "first\nsecond\nth");
+            expect(sourceContext->line_tail == U"ird");
         }
         auto firstOwner = source.RenderModel().blocks.front().source_span.container_id;
         source.SetSelection(folia::TextSelection::caret({firstOwner, 2}));
         auto following = source.CaptureCompletionContext(); expect(following.has_value());
-        if (following) expect(following->following.find("second") != std::string::npos && following->following.find("third") != std::string::npos);
+        if (following) expect(following->suffix == "second\nthird");
     };
 };
 }

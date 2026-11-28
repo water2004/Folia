@@ -7,179 +7,297 @@ import folia.markdown.utf;
 
 namespace winrt::Folia {
 namespace {
+using namespace folia::completion;
+
 std::size_t nextWord(std::u32string_view text) {
     auto wide = ToWide(text);
     UErrorCode error = U_ZERO_ERROR;
     std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> iterator(
         ubrk_open(UBRK_WORD, "", reinterpret_cast<UChar const*>(wide.data()), static_cast<int32_t>(wide.size()), &error), &ubrk_close);
     if (U_FAILURE(error)) return text.size();
-    auto boundary = ubrk_first(iterator.get());
-    // Leading whitespace belongs to the next word, punctuation is a segment.
-    while ((boundary = ubrk_next(iterator.get())) != UBRK_DONE) {
+    ubrk_first(iterator.get());
+    for (auto boundary = ubrk_next(iterator.get()); boundary != UBRK_DONE; boundary = ubrk_next(iterator.get())) {
         auto chars = folia::utf8_to_cps(winrt::to_string(std::wstring_view(wide).substr(0, boundary)));
         if (std::ranges::any_of(chars, [](char32_t c) { return c != U' ' && c != U'\t'; })) return chars.size();
     }
     return text.size();
 }
 }
+
 InlineCompletionController::InlineCompletionController(EditorSession& session, CompletionConfig config,
     Microsoft::UI::Dispatching::DispatcherQueue queue, Execute execute, std::function<void()> render,
-    std::function<void(CompletionState, std::string const&)> status, CompletionService::Transport transport)
+    std::function<void(CompletionState, std::string const&)> status, CompletionService::Transport transport, References references)
     : session_(session), config_(std::move(config)), queue_(queue), execute_(std::move(execute)),
-      render_(std::move(render)), status_(std::move(status)) {
-    position_ = session.Selection().active; content_ = session.ContentState();
-    // Disabled completion has no worker, timer or cached document text.
-    if (config_.enabled && ValidateCompletionConfig(config_).empty()) {
-        try {
-            if (config_.promptError.empty()) {
-                if (!config_.prompt) config_.prompt = LoadCompletionPromptSettings();
-                if (auto error = folia::completion::validate_prompt_settings(*config_.prompt)) config_.promptError = *error;
-            }
-        } catch (std::exception const& error) { config_.promptError = error.what(); }
-        catch (winrt::hresult_error const& error) { config_.promptError = winrt::to_string(error.message()); }
-        budget_ = folia::completion::make_budget(config_.contextKB * 1000, config_.outputTokens);
-        service_ = std::make_unique<CompletionService>(std::move(transport));
-    }
+      render_(std::move(render)), status_(std::move(status)), references_(std::move(references)) {
+    position_ = session.Selection().active;
+    content_ = session.ContentState();
+    if (!config_.enabled || !ValidateCompletionConfig(config_).empty()) return;
+    try {
+        if (config_.promptError.empty()) {
+            if (!config_.prompt) config_.prompt = LoadCompletionPromptSettings();
+            if (auto error = validate_prompt_settings(*config_.prompt)) config_.promptError = *error;
+        }
+    } catch (std::exception const& error) { config_.promptError = error.what(); }
+    catch (winrt::hresult_error const& error) { config_.promptError = winrt::to_string(error.message()); }
+    budget_ = make_budget(config_.contextKB * 1000, config_.outputTokens);
+    service_ = std::make_unique<CompletionService>(std::move(transport));
 }
+
 InlineCompletionController::~InlineCompletionController() { Cancel(); }
+
 void InlineCompletionController::SetState(CompletionState state, std::string const& error) {
     if (state_ == state && error.empty()) return;
     state_ = state;
     status_(state, error);
 }
+
 void InlineCompletionController::Cancel() {
     ++generation_;
     if (timer_) timer_.Stop();
     if (service_) service_->Cancel();
     proposal_.clear();
-    proposalSuffix_.clear();
-    position_ = session_.Selection().active; content_ = session_.ContentState();
+    shownContext_.reset();
+    request_.reset();
+    position_ = session_.Selection().active;
+    content_ = session_.ContentState();
     SetState(CompletionState::Idle);
 }
+
 void InlineCompletionController::SetFocused(bool value) {
     focused_ = value;
     if (!value) Cancel();
 }
+
 void InlineCompletionController::CompositionChanged(bool value) {
     composing_ = value;
     Cancel();
     if (!value) Schedule();
 }
+
 void InlineCompletionController::Validate() {
     if (accepting_) return;
     auto selection = session_.Selection();
     if (selection.active != position_ || !selection.is_caret() || content_ != session_.ContentState()) Cancel();
 }
+
+std::optional<Context> InlineCompletionController::Snapshot() const {
+    auto context = session_.CaptureCompletionContext(budget_);
+    if (context && eligible(*context)) {
+        if (references_) references_(*context);
+        return context;
+    }
+    return {};
+}
+
+bool InlineCompletionController::Present(Context const& context, Edit edit) {
+    if (!context.line_tail.starts_with(edit.before)) return false;
+    if (timer_) timer_.Stop();
+    proposal_.set(position_.container_id.v, position_.source_offset, std::move(edit));
+    shownContext_ = context;
+    SetState(Active() ? CompletionState::Ready : CompletionState::Empty);
+    render_();
+    return Active();
+}
+
 void InlineCompletionController::Edited(folia::TextSelection before, folia::Command const& command) {
     if (accepting_) return;
-    ++generation_;
-    if (service_) service_->Cancel();
     if (timer_) timer_.Stop();
-    auto after = session_.Selection();
-    bool typed = command.typed_input && command.kind == folia::CommandKind::InsertText;
-    const auto continuing = typed && before.is_caret();
-    if (continuing && proposal_.at(before.active.container_id.v, before.active.source_offset)
-        && proposal_.text().starts_with(command.text)) {
-        const auto consumed = folia::completion::prefix_edit(proposal_.edit(), command.text.size());
-        const auto reused = folia::cps_to_utf8(consumed.before);
-        if (proposalSuffix_.starts_with(reused)) proposalSuffix_.erase(0, reused.size());
+    const auto after = session_.Selection();
+    const bool typed = command.typed_input && command.kind == folia::CommandKind::InsertText;
+    const bool extending = typed && before.is_caret() && after.is_caret()
+        && before.active == position_ && before.active.container_id == after.active.container_id
+        && before.active.source_offset + command.text.size() == after.active.source_offset;
+    position_ = after.active;
+    content_ = session_.ContentState();
+    if (!focused_ || composing_ || !service_) { Cancel(); return; }
+
+    std::optional<Context> current;
+    if (extending && (Active() || request_ || cache_.size())) current = Snapshot();
+    if (current && Active() && shownContext_ && proposal_.text().starts_with(command.text)) {
+        const auto consumed = prefix_edit(proposal_.edit(), command.text.size());
+        if (current->suffix == shownContext_->suffix &&
+            current->line_tail == shownContext_->line_tail.substr(consumed.before.size()) &&
+            proposal_.consume(before.active.container_id.v, before.active.source_offset, command.text)) {
+            shownContext_ = *current;
+            if (Active()) return;
+            ContinueAccepted();
+            return;
+        }
     }
-    if (!(continuing && proposal_.consume(before.active.container_id.v, before.active.source_offset, command.text))) proposal_.clear();
-    position_ = after.active; content_ = session_.ContentState();
-    if (proposal_.at(after.active.container_id.v, after.active.source_offset)) {
-        // Typing may have applied semantic pairing/structure edits as well.
-        // Retain a typed-through proposal only when its following source agrees.
-        auto context = session_.CaptureCompletionContext(budget_);
-        if (context && context->suffix == proposalSuffix_) return;
+    if (current && request_ && !request_->offered && !request_->finished
+        && request_->anchor.container_id == after.active.container_id
+        && typed_since(request_->original, *current)) {
+        Schedule(std::chrono::milliseconds(200));
+        return;
     }
-    proposal_.clear(); proposalSuffix_.clear();
-    SetState(CompletionState::Idle);
+
+    Cancel();
+    if (current) {
+        if (auto cached = cache_.get(*current)) {
+            Present(*current, std::move(*cached));
+            return;
+        }
+    }
     if (typed || command.kind == folia::CommandKind::InsertNewline
         || command.kind == folia::CommandKind::InsertSoftBreak
         || command.kind == folia::CommandKind::DeleteBackward
         || command.kind == folia::CommandKind::DeleteForward) Schedule();
 }
-void InlineCompletionController::Schedule() {
-    if (!focused_ || composing_ || !service_ || !config_.enabled || !ValidateCompletionConfig(config_).empty()) return;
-    timer_ = queue_.CreateTimer(); timer_.IsRepeating(false);
-    auto wait = (std::max)(std::chrono::milliseconds(450),
-        std::chrono::duration_cast<std::chrono::milliseconds>(nextRequest_ - std::chrono::steady_clock::now()));
-    timer_.Interval(wait);
+
+void InlineCompletionController::Schedule(std::chrono::milliseconds delay) {
+    if (!focused_ || composing_ || !service_ || !session_.Selection().is_caret()) return;
+    if (timer_) timer_.Stop();
+    timer_ = queue_.CreateTimer();
+    timer_.IsRepeating(false);
+    const auto backoff = std::chrono::duration_cast<std::chrono::milliseconds>(nextRequest_ - std::chrono::steady_clock::now());
+    timer_.Interval((std::max)(delay, backoff));
     timer_.Tick([weak = weak_from_this()](auto const&, auto const&) { if (auto self = weak.lock()) self->Request(); });
     timer_.Start();
 }
+
 void InlineCompletionController::Request() {
-    auto beforeValidation = generation_;
+    auto validated = generation_;
     Validate();
-    if (beforeValidation != generation_ || !focused_ || composing_ || !service_) return;
+    if (validated != generation_ || !focused_ || composing_ || !service_) return;
     if (!config_.promptError.empty()) { SetState(CompletionState::Failed, config_.promptError); return; }
-    auto context = session_.CaptureCompletionContext(budget_);
-    if (!context) return;
-    if (auto cached = cache_.get(*context)) {
-        proposalSuffix_ = context->suffix;
-        proposal_.set(position_.container_id.v, position_.source_offset, std::move(*cached));
-        SetState(Active() ? CompletionState::Ready : CompletionState::Empty); render_(); return;
-    }
-    auto generation = ++generation_;
-    nextRequest_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
-    folia::completion::Prompt prompt;
+    auto current = Snapshot();
+    if (!current) return;
+    if (auto cached = cache_.get(*current)) { Present(*current, std::move(*cached)); return; }
+
+    Prompt prompt;
     try {
-        prompt = folia::completion::make_prompt(*context, *config_.prompt, budget_, config_.eagerness);
+        prompt = make_prompt(*current, *config_.prompt, budget_, config_.eagerness);
     } catch (std::exception const& error) { SetState(CompletionState::Failed, error.what()); return; }
     catch (winrt::hresult_error const& error) { SetState(CompletionState::Failed, winrt::to_string(error.message())); return; }
+    const auto id = ++generation_;
+    request_ = RequestState{*current, position_, prompt.multiline};
     SetState(CompletionState::Requesting);
-    service_->Submit(config_, std::move(prompt), [weak = weak_from_this(), queue = queue_, generation, context = std::move(*context)](CompletionResult result) mutable {
-        queue.TryEnqueue([weak, generation, context = std::move(context), result = std::move(result)]() mutable {
-            auto self = weak.lock(); if (!self) return;
-            self->Validate();
-            if (generation != self->generation_ || !self->focused_) return;
-            if (!result.error.empty()) {
-                self->nextRequest_ = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                self->SetState(CompletionState::Failed, result.error); return;
-            }
-            auto edit = folia::completion::decode_edit_response(result.text, context, self->budget_);
-            if (!edit) {
-                self->SetState(result.truncated ? CompletionState::BudgetExhausted : CompletionState::Failed,
-                    result.truncated ? "" : "Invalid completion edit.");
-                return;
-            }
-            self->proposalSuffix_ = context.suffix;
-            // A token-limited empty response is not a reusable decision to abstain.
-            if (!result.truncated || !edit->empty()) self->cache_.put(std::move(context), *edit);
-            self->proposal_.set(self->position_.container_id.v, self->position_.source_offset, std::move(*edit));
-            self->SetState(self->Active() ? CompletionState::Ready
-                : result.truncated ? CompletionState::BudgetExhausted : CompletionState::Empty);
-            self->render_();
+    auto post = [weak = weak_from_this(), queue = queue_, id](CompletionResult result, bool finished) {
+        queue.TryEnqueue([weak, id, result = std::move(result), finished]() mutable {
+            if (auto self = weak.lock()) self->Deliver(id, std::move(result), finished);
         });
-    });
+    };
+    const auto cap = (std::min)(budget_.proposal_characters, std::size_t{512});
+    const auto multiline = prompt.multiline;
+    auto observe = [context = std::move(*current), multiline, cap, post,
+        text = std::u32string{}, published = false](std::u32string_view delta) mutable {
+        if (published || text.size() > cap) return;
+        text.append(delta.substr(0, cap + 1 - text.size()));
+        if (auto boundary = first_boundary(text, context, multiline); boundary && *boundary <= cap) {
+            published = true;
+            post(CompletionResult{text.substr(0, *boundary)}, false);
+        }
+    };
+    service_->Submit(config_, std::move(prompt),
+        [post](CompletionResult result) { post(std::move(result), true); }, std::move(observe));
 }
+
+void InlineCompletionController::Deliver(std::uint64_t id, CompletionResult result, bool finished) {
+    Validate();
+    if (!focused_ || id != generation_ || !request_) return;
+    auto& request = *request_;
+    request.finished = finished;
+    if (!result.error.empty()) {
+        nextRequest_ = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        if (!Active()) SetState(CompletionState::Failed, result.error);
+        request_.reset();
+        return;
+    }
+    auto proposed = std::u32string_view(result.text);
+    if (finished) {
+        if (auto boundary = first_boundary(proposed, request.original, request.multiline)) {
+            if (request.multiline) request.remainder = proposed.substr(*boundary);
+            proposed = proposed.substr(0, *boundary);
+        }
+        if (request.accepted) { ContinueAccepted(); return; }
+    }
+    if (request.offered) return;
+    auto current = Snapshot();
+    if (!current) { Cancel(); return; }
+    const auto typed = typed_since(request.original, *current);
+    if (!typed || request.anchor.container_id != position_.container_id) { Cancel(); return; }
+    const auto consumed = folia::utf8_to_cps(*typed);
+    auto edit = make_edit(proposed, request.original, budget_);
+    if (edit && !consumed.empty()) {
+        if (!edit->after.starts_with(consumed) || !prefix_edit(*edit, consumed.size()).before.empty()) {
+            Cancel();
+            Schedule();
+            return;
+        }
+        edit->after.erase(0, consumed.size());
+    }
+    if (!edit || (result.truncated && edit->empty())) {
+        if (finished) SetState(result.truncated || proposed.size() > budget_.proposal_characters
+            ? CompletionState::BudgetExhausted : CompletionState::Failed);
+        return;
+    }
+    if (!finished && edit->empty()) return;
+    request.offered = true;
+    cache_.put(*current, *edit);
+    Present(*current, std::move(*edit));
+}
+
+void InlineCompletionController::ContinueAccepted() {
+    proposal_.clear();
+    shownContext_.reset();
+    if (request_ && request_->offered) {
+        auto& request = *request_;
+        request.accepted = true;
+        if (!request.finished) {
+            SetState(CompletionState::Requesting);
+            render_();
+            return;
+        }
+        if (!request.remainder.empty()) {
+            if (auto current = Snapshot()) {
+                auto tail = std::u32string_view(request.remainder);
+                auto boundary = first_boundary(tail, *current, true);
+                auto edit = make_edit(tail.substr(0, boundary.value_or(tail.size())), *current, budget_);
+                if (edit && !edit->empty()) {
+                    request.remainder.erase(0, boundary.value_or(tail.size()));
+                    request.accepted = false;
+                    cache_.put(*current, *edit);
+                    Present(*current, std::move(*edit));
+                    return;
+                }
+            }
+        }
+    }
+    request_.reset();
+    SetState(CompletionState::Idle);
+    render_();
+    Schedule(std::chrono::milliseconds(1));
+}
+
 bool InlineCompletionController::Accept(bool word) {
     Validate();
     if (!Active()) return false;
-    auto text = proposal_.text();
-    auto count = word ? nextWord(text) : text.size();
-    auto edit = folia::completion::prefix_edit(proposal_.edit(), count);
-    folia::completion::Edit remaining{
-        proposal_.edit().before.substr(edit.before.size()), std::u32string(text.substr(count))};
+    auto current = Snapshot();
+    if (!current || !current->line_tail.starts_with(proposal_.edit().before)) { Cancel(); render_(); return false; }
+    const auto text = proposal_.text();
+    const auto count = word ? nextWord(text) : text.size();
+    auto edit = prefix_edit(proposal_.edit(), count);
+    Edit remaining{proposal_.edit().before.substr(edit.before.size()), std::u32string(text.substr(count))};
     const auto at = position_;
-    Cancel(); accepting_ = true;
     auto command = folia::Command{.kind = folia::CommandKind::Paste, .text = std::move(edit.after),
         .paste_range = folia::TextSpan{at.container_id, {at.source_offset, at.source_offset + edit.before.size()}}};
+    accepting_ = true;
     bool accepted = false;
     try { accepted = execute_(command); } catch (...) { accepting_ = false; throw; }
     accepting_ = false;
-    position_ = session_.Selection().active; content_ = session_.ContentState();
-    if (accepted) {
-        if (auto context = session_.CaptureCompletionContext(budget_)) {
-            proposalSuffix_ = context->suffix;
-            if (context->suffix.starts_with(folia::cps_to_utf8(remaining.before)))
-                proposal_.set(position_.container_id.v, position_.source_offset, std::move(remaining));
+    position_ = session_.Selection().active;
+    content_ = session_.ContentState();
+    if (!accepted) { Cancel(); render_(); return false; }
+    if (!remaining.empty()) {
+        if (auto after = Snapshot(); after && after->line_tail.starts_with(remaining.before)) {
+            Present(*after, std::move(remaining));
+            return true;
         }
-        if (Active()) SetState(CompletionState::Ready);
-        if (!Active()) Schedule();
     }
-    render_(); return accepted;
+    ContinueAccepted();
+    return true;
 }
+
 void InlineCompletionController::Decorate(detail::EditorRenderFrame& frame) const {
     if (Active()) frame.completion = detail::EditorCompletionPreview{
         position_, proposal_.text(), generation_ + proposal_.generation(), proposal_.edit().before};

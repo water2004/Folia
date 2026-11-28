@@ -17,7 +17,7 @@ can use a distinct model list URL.
 Input prediction stores the selection as `completion.modelId`. Its trigger and
 request budget settings are independent of chat. Keys use the Windows
 credential store, separate from portable settings.
-Only bounded context from the active document is sent to the configured service.
+By default, the configured service receives bounded context from the active document.
 
 Settings expose context size (1–64 KB, 1000 UTF-8 bytes per KB), maximum output
 tokens (16–4096), suggestion frequency and reasoning effort. Defaults are 7 KB,
@@ -86,95 +86,81 @@ they do not issue a request per word. New proposals follow ordinary idle typing.
 Partial acceptance uses ICU word segmentation, including Chinese words, emoji
 sequences and combining marks.
 
-## Edit proposals
+## Context and edit proposals
 
-The client marks a short editable tail at the caret (up to 32 Unicode scalars,
-ending at the current source line). These input markers identify existing text
-to the right of the caret; their spellings do not occur in the captured document.
-The reply explicitly selects one operation:
+Each request has a source prefix, a suffix from the next source line, and
+optional reference excerpts. The current line's right tail stays with the
+editor for coverage. A request is eligible at a line end or before a tail
+consisting of closing syntax and punctuation. The existing Markdown and
+TeX source structure supplies scope and delimiter information.
 
-- `<insert>literal source</insert>` inserts new text without consuming any right
-  context. Ordinary continuations do not have to repeat existing closing text.
-- `<replace>literal source</replace>` replaces the marked tail, retaining any
-  existing characters that should remain. This supports changing or passing
-  through existing text as part of one proposal.
+The active document budget is UTF-8 bytes. About 15% is reserved for the
+following source, with unused capacity available to the other side. Context
+collection uses the maintained block order and local source views. Markdown
+structure, the current heading, and text near recent edit positions can supply
+labelled excerpts. The closest source remains in the prompt when older context
+is trimmed. Optional references are selected as whole excerpts by priority.
 
-Empty output is abstention. An empty insert leaves the source unchanged; an empty
-replace deletes the marked tail. Missing framing, other operations and
-out-of-budget output are rejected. There is no JSON or previous reply-format
-fallback, model-owned document offset, or guessed operation.
+**Use open documents for predictions** also permits relevant excerpts from
+loaded Markdown tabs in the current workspace. It starts off. Folia ranks
+those excerpts by overlapping words, with a boost for explicitly referenced
+paths. The excerpt index is held in memory for matching.
 
-Instructions describe an inline editor operation, rather than asking for a
-completed standalone document. The model should extend the thought and structure
-already open at the caret, retain needed right-hand text, and emit no presentation
-wrappers. These are source completion rules shared by all content; they do not
-classify the editing language or prescribe particular syntax delimiters.
+The response is literal continuation text. The editor computes line-tail
+coverage from the original source and the generated text. The unconsumed tail
+stays in the document. Exact matching suffixes keep their source mapping and
+caret behavior. Leading space, indentation, TeX backslashes, and meaningful
+line breaks are kept. When the cursor ends an opening fence, the body starts on
+the next line. The preview uses existing native diff and selection logic. A
+proposal is applied through the original semantic paste transaction so source
+and rich editing share the same undo contract.
 
-TeX backslashes, indentation and leading newlines are literal payload. Only
-outer framing whitespace is ignored; payload CRLF/CR is normalized to LF.
-For replacement operations, the client obtains expected source from its captured
-window and trims copied common suffixes out of the edit, keeping the caret before
-untouched right context. Insert operations never infer an overlap or delete
-existing text. Generated text is limited to 512 Unicode scalars without a separate
-four-line restriction. The model is not told whether the document is Markdown,
-code, or TeX; it receives available source and infers its environment.
+The first completed line or Markdown unit can be published from the stream.
+In multiline mode, further units in the same response can be offered after
+acceptance. A cached or pending result can be reused when typed text agrees with
+its continuation and the surrounding source still agrees. Document or selection
+changes invalidate unrelated proposals.
 
-A bounded diff identifies the existing characters to reuse, including paired
-brackets between newly supplied arguments. The preview shows only insertions
-as gray text; reused characters retain their source mapping, and removed text
-is gray with a strikethrough. Nothing changes in the document until acceptance.
-Word acceptance divides the same edit and accounts for consumed existing text,
-so later acceptance does not duplicate delimiters.
+## Single-line and multiline requests
 
-The editor supplies the range to the existing semantic Markdown paste command
-without first changing selection. Expected source and document generation are
-checked before acceptance. Replacement, block structure changes and the caret
-are recorded in one transaction. The source view uses its source-patch history.
-Thus Markdown fences still create blocks and undo restores the original caret,
-not a temporary replacement selection.
+Block openings and inline boundaries are supplied by the editor. Start with
+the block's structural decision, then use a trained gradient-boosted tree for
+ambiguous positions. The classifier reads Unicode prefix and suffix lengths,
+indentation, boundary characters, and Markdown scope. Its only output is the
+request mode. Local stream trimming and edit coverage are independent.
+
+The initial model comes from structural replay of authored Markdown. The
+labels indicate the size of a completed source unit. Actual acceptance
+statistics are a separate signal. Documents are held out by identity, and the
+export contains numerical tree parameters only.
+
+To train from an external labelled JSONL file, install LightGBM 4.6.0 for
+Python and run the trainer. The optional collector prepares baseline replay
+labels from a Markdown directory and requires a dataset path outside this
+repository.
+
+```powershell
+python tools/completion/collect_bootstrap.py --corpus <external-markdown-folder> --output <external-labels.jsonl>
+python tools/completion/train_multiline.py --input <external-labels.jsonl> --output src/ai/completion/multiline_model.inc
+```
 
 ## Prompt configuration
 
-The instruction text, frequency policies and optional examples are runtime data
-in [Assets/completion.json](../src/app-winui/Assets/completion.json), not compiled
-strings. `completion.prompt` in the user's `settings.json` can contain a custom
-object with the same shape. An absent override uses the packaged file; saving
-unrelated settings does not copy the defaults into user settings, so built-in
-updates continue to apply. Explicit custom prompts are preserved on save and
-upgrade. Restart Folia after manually editing configuration files.
+[Assets/completion.json](../src/app-winui/Assets/completion.json) supplies the
+default instructions, frequency policies, and optional examples.
+A custom `completion.prompt` in settings uses the same format. Examples contain
+`prefix`, `suffix`, and the literal `response`. The two input labels are
+`documentPrefix` and `suffixLabel`. Instruction placeholders are `${policy}`
+and `${max_characters}`. Existing custom prompt overrides using the earlier
+tagged edit format need to be updated to the continuation format.
 
-The default guidance completes the nearest unfinished unit using its existing
-notation and layout, then stops. Block bodies begin after their opening line;
-closing boundaries already present in the source are retained. The output
-budget is a ceiling, not a requested completion length. Live evaluations must
-inspect the spliced source, including leading whitespace, matching boundaries
-and the stopping point, rather than counting valid operation tags alone.
-
-`instructions` supports `${edit_start}`, `${edit_end}`, `${policy}` and
-`${max_characters}`. Expansion is nonrecursive and never processes document
-source. `policies` contains `conservative`, `balanced` and `proactive` text.
-`documentPrefix` labels the source. Each optional example supplies `before`,
-`editable`, `after` and the complete operation `response`; examples become
-ordinary user/assistant exchanges before the current document. Their order and
-contents stay fixed between requests, preserving the shared prompt prefix.
-
-`regionName` names the input range marker (up to 24 ASCII letters, digits or
-underscores, starting with a letter); its spelling is adjusted if it occurs in document content.
-`beforeEdit` and `afterEdit` separate the source before the cursor, the existing
-right-hand region, and the remaining source. They allow source fragments to be
-labeled clearly without inserting editing metadata into an unfinished source
-construct. These labels describe source positions, not Markdown/code/math modes.
-
-Configuration is read with a size bound during settings/controller preparation,
-not during scrolling or each request. Missing or invalid prompt configuration
-reports an AI configuration error without resetting unrelated settings or
-falling back to compiled instructions. The portable completion module only
-validates and expands the explicitly supplied configuration; filesystem and JSON
-loading belong to application settings.
+Configuration is validated before requests. The bundled prompt applies by
+default, and saved overrides are stored separately. Restart Folia after manually
+editing the file.
 
 ## Request behavior
 
-Requests use bounded context from the active document. The default context budget
+Requests use bounded document context. The default context budget
 is 7 KB of UTF-8 and the output budget defaults to 128 tokens; suggestions are
 capped at 512 Unicode scalars. These are size limits, not a model-specific token
 estimate, and output tokens may include reasoning. Errors do not retry

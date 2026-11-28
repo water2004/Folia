@@ -11,16 +11,14 @@ folia::completion::PromptSettings ParseCompletionPromptSettings(Windows::Data::J
             winrt::to_string(policies.GetNamedString(L"balanced")),
             winrt::to_string(policies.GetNamedString(L"proactive"))},
         winrt::to_string(json.GetNamedString(L"documentPrefix"))};
-    settings.region_name = winrt::to_string(json.GetNamedString(L"regionName"));
-    settings.before_edit = winrt::to_string(json.GetNamedString(L"beforeEdit"));
-    settings.after_edit = winrt::to_string(json.GetNamedString(L"afterEdit"));
+    settings.suffix_label = winrt::to_string(json.GetNamedString(L"suffixLabel"));
     if (json.HasKey(L"examples")) {
         auto examples = json.GetNamedArray(L"examples");
         if (examples.Size() > 4) throw std::invalid_argument("Completion prompt has too many examples.");
         for (auto const& value : examples) {
             auto example = value.GetObject();
-            settings.examples.push_back({winrt::to_string(example.GetNamedString(L"before")),
-                winrt::to_string(example.GetNamedString(L"editable")), winrt::to_string(example.GetNamedString(L"after")),
+            settings.examples.push_back({winrt::to_string(example.GetNamedString(L"prefix")),
+                winrt::to_string(example.GetNamedString(L"suffix")),
                 winrt::to_string(example.GetNamedString(L"response"))});
         }
     }
@@ -50,15 +48,12 @@ Windows::Data::Json::JsonObject SerializeCompletionPromptSettings(folia::complet
         policies.Insert(names[i], JsonValue::CreateStringValue(winrt::to_hstring(settings.policies[i])));
     json.Insert(L"policies", policies);
     json.Insert(L"documentPrefix", JsonValue::CreateStringValue(winrt::to_hstring(settings.document_prefix)));
-    json.Insert(L"regionName", JsonValue::CreateStringValue(winrt::to_hstring(settings.region_name)));
-    json.Insert(L"beforeEdit", JsonValue::CreateStringValue(winrt::to_hstring(settings.before_edit)));
-    json.Insert(L"afterEdit", JsonValue::CreateStringValue(winrt::to_hstring(settings.after_edit)));
+    json.Insert(L"suffixLabel", JsonValue::CreateStringValue(winrt::to_hstring(settings.suffix_label)));
     JsonArray examples;
     for (auto const& entry : settings.examples) {
         JsonObject example;
-        example.Insert(L"before", JsonValue::CreateStringValue(winrt::to_hstring(entry.before)));
-        example.Insert(L"editable", JsonValue::CreateStringValue(winrt::to_hstring(entry.editable)));
-        example.Insert(L"after", JsonValue::CreateStringValue(winrt::to_hstring(entry.after)));
+        example.Insert(L"prefix", JsonValue::CreateStringValue(winrt::to_hstring(entry.prefix)));
+        example.Insert(L"suffix", JsonValue::CreateStringValue(winrt::to_hstring(entry.suffix)));
         example.Insert(L"response", JsonValue::CreateStringValue(winrt::to_hstring(entry.response)));
         examples.Append(example);
     }

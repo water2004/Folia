@@ -129,8 +129,8 @@ suite completion_http_tests = [] {
 
     "all protocols send one chronological document message with exact literal source"_test = [] {
         auto settings = LoadCompletionPromptSettings();
-        settings.examples = {{"call(", ")", ";", "<insert>value</insert>"}};
-        auto prompt = folia::completion::make_prompt({"nearby context\n\n", "x_", "} next\nmore"}, settings);
+        settings.examples = {{"call(", "next line", "value"}};
+        auto prompt = folia::completion::make_prompt({"nearby context\n\nx_", "next\nmore", U"}"}, settings);
         for (int protocol = 0; protocol < 3; ++protocol) {
             Server server({}, 503);
             expect(throws([&] { (void)RequestCompletionHttp({true, server.baseUrl, "fixture", protocol}, prompt, {}, L"fixture-key"); }));
