@@ -498,6 +498,12 @@ suite editor_interaction_tests = [] {
             << index << " cached baseline " << line.rect.top + metrics[index].baseline
             << " native " << native->second;
         expect(std::abs(line.rect.bottom - line.rect.top - metrics[index].height) < 0.01f);
+        float x{}, y{};
+        DWRITE_HIT_TEST_METRICS hit{};
+        expect(fatal(SUCCEEDED(layout->HitTestTextPosition(line.displayStart, FALSE, &x, &y, &hit))));
+        const auto content = line.ContentRect();
+        expect(std::abs(content.top - hit.top) < 0.01f);
+        expect(std::abs(content.bottom - (hit.top + hit.height)) < 0.01f);
     }
 };
 

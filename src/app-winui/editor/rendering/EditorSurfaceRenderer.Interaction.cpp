@@ -166,14 +166,19 @@ namespace winrt::Folia
         // Use the existing lossless visual-to-source mapping, including nested
         // block flows and source mode. This does not move the editing selection.
         EditorVisualLine const* first = nullptr;
+        D2D1_RECT_F firstBounds{};
         for (auto const& line : interactionMap.lines)
         {
             // A line ending exactly at the reading edge has already scrolled
             // away. Pointer hit testing deliberately has different edge rules.
-            if (line.SourceSpans().empty() || line.rect.bottom <= styleSheet.verticalPadding + 0.1f
-                || line.rect.top >= resources.surfaceHeightDip) continue;
-            if (!first || line.rect.top < first->rect.top
-                || (line.rect.top == first->rect.top && line.rect.left < first->rect.left)) first = &line;
+            auto const bounds = line.ContentRect();
+            if (line.SourceSpans().empty() || bounds.bottom <= styleSheet.verticalPadding + 0.1f
+                || bounds.top >= resources.surfaceHeightDip) continue;
+            if (!first || bounds.top < firstBounds.top
+                || (bounds.top == firstBounds.top && bounds.left < firstBounds.left)) {
+                first = &line;
+                firstBounds = bounds;
+            }
         }
         if (first)
         {

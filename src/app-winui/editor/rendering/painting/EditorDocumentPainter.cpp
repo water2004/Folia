@@ -25,9 +25,9 @@ namespace winrt::Folia
         std::pair<std::size_t, std::size_t> visible{0, mapping.empty() ? 0 : mapping.size() - 1};
         if (lines && !lines->empty()) {
             auto first = std::ranges::lower_bound(*lines, viewport.top - origin.y, {},
-                [](auto const& line) { return line.rect.bottom; });
+                [](auto const& line) { return line.ContentRect().bottom; });
             auto last = std::ranges::upper_bound(*lines, viewport.bottom - origin.y, {},
-                [](auto const& line) { return line.rect.top; });
+                [](auto const& line) { return line.ContentRect().top; });
             visible = first < last ? std::pair<std::size_t, std::size_t>{first->displayStart, (last - 1)->displayEnd}
                 : std::pair<std::size_t, std::size_t>{0, 0};
         }

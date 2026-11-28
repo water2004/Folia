@@ -158,8 +158,9 @@ namespace folia::platform::editor
     {
         auto result = std::make_shared<std::vector<EditorVisualLine>>();
         if (!layout || mapping.empty()) return result;
-        UINT32 lineCount = 0;
-        if (layout->GetLineMetrics(nullptr, 0, &lineCount) != E_NOT_SUFFICIENT_BUFFER || lineCount == 0) return result;
+        DWRITE_TEXT_METRICS layoutMetrics{};
+        if (FAILED(layout->GetMetrics(&layoutMetrics)) || layoutMetrics.lineCount == 0) return result;
+        UINT32 lineCount = layoutMetrics.lineCount;
         std::vector<DWRITE_LINE_METRICS> metrics(lineCount);
         if (FAILED(layout->GetLineMetrics(metrics.data(), lineCount, &lineCount))) return result;
         result->reserve(lineCount);
@@ -169,6 +170,8 @@ namespace folia::platform::editor
         for (UINT32 lineIndex = 0; lineIndex < lineCount; ++lineIndex)
         {
             auto const& metric = metrics[lineIndex];
+            // Match DirectWrite's FLOAT accumulation for long layouts.
+            const float lineBottom = lineTop + metric.height;
             auto lineEnd = textPosition + metric.length;
             auto visibleEnd = lineEnd >= metric.newlineLength ? lineEnd - metric.newlineLength : lineEnd;
             // Generated prefixes, padding and control rows do not own source
@@ -186,20 +189,20 @@ namespace folia::platform::editor
                 line.displayStart = textPosition;
                 line.displayEnd = visibleEnd;
                 line.wrapContinuation = lineIndex > 0 && previousNewlineLength == 0;
-                // Hanging indents are short inline objects. Measure the first
-                // content glyph, keeping empty lines on the line metrics.
+                line.rect = D2D1::RectF(0, layoutMetrics.top + lineTop, width, layoutMetrics.top + lineBottom);
+                // Caret and text hits follow the shaped content. Skip short
+                // hanging-indent placeholders and use the allocation for empty rows.
                 auto offset = static_cast<UINT32>(content - mapping.begin());
                 FLOAT x = 0.0f, y = 0.0f;
                 DWRITE_HIT_TEST_METRICS hit{};
-                auto measured = offset < visibleEnd
-                    && SUCCEEDED(layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit));
-                auto top = measured ? hit.top : lineTop;
-                auto height = measured ? hit.height : metric.height;
-                line.rect = D2D1::RectF(0, top, width, top + height);
+                if (offset < visibleEnd && SUCCEEDED(layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit))) {
+                    line.contentTopOffset = hit.top - line.rect.top;
+                    line.contentBottomOffset = (hit.top + hit.height) - line.rect.bottom;
+                }
                 result->push_back(std::move(line));
             }
             textPosition = lineEnd;
-            lineTop += metric.height;
+            lineTop = lineBottom;
             previousNewlineLength = metric.newlineLength;
         }
         return result;
@@ -315,7 +318,8 @@ namespace folia::platform::editor
         DWRITE_HIT_TEST_METRICS metrics{};
         if (FAILED(layout->HitTestTextPosition(hitPos, trailing, &x, &y, &metrics))) return std::nullopt;
         auto left = textOrigin.x + x;
-        return D2D1::RectF(left, line.rect.top, left + 2.0f, line.rect.bottom);
+        const auto content = line.ContentRect();
+        return D2D1::RectF(left, content.top, left + 2.0f, content.bottom);
     }
 
     std::optional<D2D1_RECT_F> EditorInteractionMap::CaretBounds(folia::TextPosition position, float bodyLineHeight) const
@@ -438,7 +442,7 @@ namespace folia::platform::editor
             if (tableCell && (lines[index].tableIndex != tableCell->first
                 || lines[index].cellIndex != tableCell->second)) continue;
             if (exact && !tableCell && lines[index].tableIndex < tables.size()) continue;
-            auto const& rect = lines[index].rect;
+            auto const rect = lines[index].ContentRect();
             auto distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0.0f;
             if (lines[index].tableIndex < tables.size())
             {
@@ -471,7 +475,8 @@ namespace folia::platform::editor
         if (!layout) return exact ? std::nullopt : std::optional{start};
         BOOL trailing = FALSE, inside = FALSE;
         DWRITE_HIT_TEST_METRICS metrics{};
-        auto localY = (exact ? y : (line.rect.top + line.rect.bottom) * 0.5f) - textOrigin.y;
+        const auto content = line.ContentRect();
+        auto localY = (exact ? y : (content.top + content.bottom) * 0.5f) - textOrigin.y;
         if (FAILED(layout->HitTestPoint(x - textOrigin.x, localY, &trailing, &inside, &metrics)))
             return exact ? std::nullopt : std::optional{start};
         if (exact && (!inside || !metrics.length || metrics.textPosition < line.displayStart || metrics.textPosition >= line.displayEnd))
@@ -780,8 +785,9 @@ namespace folia::platform::editor
         {
             BOOL trailing = FALSE, inside = FALSE;
             DWRITE_HIT_TEST_METRICS metrics{};
-            auto targetX = (std::clamp)(x, target.rect.left, target.rect.right - 1.0f);
-            if (SUCCEEDED(layout->HitTestPoint(targetX - textOrigin.x, (target.rect.top + target.rect.bottom) * 0.5f - textOrigin.y, &trailing, &inside, &metrics)))
+            auto content = target.ContentRect();
+            auto targetX = (std::clamp)(x, content.left, content.right - 1.0f);
+            if (SUCCEEDED(layout->HitTestPoint(targetX - textOrigin.x, (content.top + content.bottom) * 0.5f - textOrigin.y, &trailing, &inside, &metrics)))
             {
                 auto displayPos = static_cast<std::size_t>(metrics.textPosition + (trailing ? metrics.length : 0));
                 displayPos = (std::clamp)(displayPos, static_cast<std::size_t>(target.displayStart), static_cast<std::size_t>(target.displayEnd));

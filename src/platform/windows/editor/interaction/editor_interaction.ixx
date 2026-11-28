@@ -25,7 +25,14 @@ export namespace folia::platform::editor
         std::uint32_t displayStart = 0;
         std::uint32_t displayEnd = 0;
         bool wrapContinuation = false;
+        // DirectWrite's line allocation includes the space between rows.
         D2D1_RECT_F rect{};
+        float contentTopOffset = 0.0f;
+        float contentBottomOffset = 0.0f;
+
+        D2D1_RECT_F ContentRect() const {
+            return {rect.left, rect.top + contentTopOffset, rect.right, rect.bottom + contentBottomOffset};
+        }
     };
 
     using EditorLayoutLines = std::shared_ptr<const std::vector<EditorVisualLine>>;
