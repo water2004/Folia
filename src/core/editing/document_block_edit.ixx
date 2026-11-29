@@ -910,9 +910,12 @@ inline std::optional<RecordedBlockEdit> remove_empty_display_math(
     const auto& source = block.block_source;
     const auto opening = block_source_marker_range(source, BlockSourceTokenKind::OpeningMarker);
     const auto closing = block_source_marker_range(source, BlockSourceTokenKind::ClosingMarker);
+    const auto& body = source.tree().content;
+    // The delimiter line breaks are outside the parsed body. A break in the
+    // body itself separates editable rows and takes the ordinary deletion path.
     if (!opening || !closing || closing->end != source.source().size()
         || position.source_offset <= opening->end || position.source_offset >= closing->start
-        || !display_math_body_is_blank(source)) return std::nullopt;
+        || body.find_first_not_of(U" \t") != body.npos) return std::nullopt;
 
     auto path = document_block_path(document, block.id);
     if (!path || path->empty()) return std::nullopt;

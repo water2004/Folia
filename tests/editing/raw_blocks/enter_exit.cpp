@@ -322,7 +322,7 @@ suite editing_raw_blocks_enter_exit_tests = [] {
 "empty display math deletion leaves an editable paragraph in the same slot"_test = [] {
     const std::array fixtures{
         std::pair{"\\[\n\n\\]", ""},
-        std::pair{"$$\r\n\t \r\n\r\n$$\r\n", "\r\n"},
+        std::pair{"$$\r\n\t \r\n$$\r\n", "\r\n"},
         std::pair{"before\n\n$$\n\n$$\nafter", "before\n\n\nafter"},
         std::pair{"> - >\\[\r\n>   >  \r\n>   >\\]\r\n>   > later\r\n",
             "> - >\r\n>   > later\r\n"},
@@ -362,6 +362,40 @@ suite editing_raw_blocks_enter_exit_tests = [] {
             << source << "undo" << editor.markdown_utf8();
         expect(editor.redo() && editor.markdown_utf8() == expected && editor.selection() == after)
             << source << "redo" << editor.markdown_utf8();
+    }
+};
+
+"display math deletion removes one blank line from a multi-line empty body"_test = [] {
+    const std::array fixtures{
+        std::pair{"\\[\n\n\n\\]", "\\[\n\n\\]"},
+        std::pair{"$$\r\n\r\n\r\n$$\r\n", "$$\r\n\r\n$$\r\n"},
+        std::pair{"$$\n\n\n\n$$", "$$\n\n\n$$"},
+        std::pair{"> - >\\[\r\n>   >\r\n>   >\r\n>   >\\]\r\n>   > later\r\n",
+            "> - >\\[\r\n>   >\r\n>   >\\]\r\n>   > later\r\n"},
+    };
+    for (const auto& [source, expected] : fixtures)
+    for (const auto command : {CommandKind::DeleteBackward, CommandKind::DeleteForward})
+    for (const bool last_line : {false, true}) {
+        Editor editor(source);
+        const auto owner = editor.selection().active.container_id;
+        const auto* math = find_document_block(editor.document(), owner);
+        expect(fatal(math && math->kind == BlockKind::MathBlock)) << source;
+        const auto body = block_source_content_range(math->block_source);
+        expect(fatal(!body.empty())) << source;
+        const auto before = TextSelection::caret({owner, last_line ? body.end : body.start});
+        editor.set_selection(before);
+        reset_core_operation_counters();
+        expect(editor.execute_command({.kind = command})) << source;
+        const auto counters = read_core_operation_counters();
+        expect(counters.full_document_parses == 0_u && counters.full_document_serializations == 0_u) << source;
+        math = find_document_block(editor.document(), owner);
+        expect(math && math->kind == BlockKind::MathBlock
+            && math->block_source.tree().complete_opening && math->block_source.tree().complete_closing) << source;
+        const auto after = editor.selection();
+        expect(after.active.container_id == owner) << source;
+        expect(editor.markdown_utf8() == expected) << source << editor.markdown_utf8();
+        expect(editor.undo() && editor.markdown_utf8() == source && editor.selection() == before) << source;
+        expect(editor.redo() && editor.markdown_utf8() == expected && editor.selection() == after) << source;
     }
 };
 
