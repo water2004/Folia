@@ -145,7 +145,7 @@ std::string pack_references(Context const& context, std::size_t room) {
 
 std::size_t weight(Context const& context, Edit const& edit) {
     std::size_t bytes = context.prefix.size() + context.suffix.size()
-        + sizeof(char32_t) * (context.line_tail.size() + context.structure.closing.size()
+        + sizeof(char32_t) * (context.line_tail.size() + context.structure.closing.size() + context.syntax_prefix.size()
             + edit.before.size() + edit.after.size());
     for (auto const& reference : context.references) bytes += reference.label.size() + reference.source.size();
     return bytes;
@@ -153,6 +153,23 @@ std::size_t weight(Context const& context, Edit const& edit) {
 
 std::size_t scalar_count(std::string_view utf8) {
     return std::ranges::count_if(utf8, [](unsigned char byte) { return (byte & 0xc0) != 0x80; });
+}
+
+std::string edit_scope(Context const& context, bool multiline) {
+    auto const& structure = context.structure;
+    static constexpr std::array labels{"Markdown paragraph", "Markdown heading", "Markdown list item",
+        "Markdown quotation", "Markdown table cell", "code block", "display LaTeX"};
+    const auto label = structure.inline_only ? "inline LaTeX" : labels.at(static_cast<std::size_t>(structure.block));
+    std::string scope = "Editing scope: ";
+    scope += label;
+    scope += multiline ? "\nLine mode: multiline" : "\nLine mode: single line";
+    if (structure.depth) scope += "\nContainer depth: " + std::to_string(structure.depth);
+    if (context.at_opening_line_end()) scope += "\nBody starts on the next line";
+    if (!structure.closing.empty()) {
+        scope += structure.closing_present ? "\nExisting closer: " : "\nMissing closer: ";
+        scope += encode(structure.closing);
+    }
+    return scope;
 }
 }
 
@@ -247,28 +264,6 @@ Prompt make_prompt(Context const& context, PromptSettings const& settings, Budge
     const auto multiline = request_multiline(context);
     auto instructions = expand_instructions(settings.instructions, settings.policies[level],
         std::to_string(std::min(budget.proposal_characters, std::size_t{512})));
-    auto const& structure = context.structure;
-    if (structure.block == Block::Math) {
-        instructions += structure.inline_only
-            ? "\nThe cursor is inside an inline formula. Return only the LaTeX continuation on this line."
-            : "\nThe cursor is inside a display formula. Return only the LaTeX continuation of its body.";
-        if (!structure.inline_only && !multiline) instructions += " Stay on the current source line.";
-        instructions += " Use surrounding prose for notation only. Put any formula annotations in TeX text commands."
-            " Leave the opening delimiter in place. Stop at the end of this formula.";
-        if (structure.closing_present) {
-            instructions += " The closing delimiter is already in the document. Stop before it.";
-        } else if (!structure.closing.empty()) {
-            instructions += structure.inline_only ? " When needed, close the expression with "
-                : " When needed, close the display on a separate line with ";
-            instructions += encode(structure.closing) + ".";
-        }
-    } else {
-        instructions += multiline
-            ? "\nFor this request, continue the nearest Markdown unit. It may span multiple source lines."
-            : "\nFor this request, continue the current source line only.";
-    }
-    if (context.at_opening_line_end())
-        instructions += "\nStart the fenced block body on a new source line.";
     const auto stable = std::min(context.stable_prefix_bytes, context.prefix.size());
     const auto limit = std::min(budget.context_bytes, max_context_bytes);
     const auto occupied = std::min(limit, context.prefix.size() + context.suffix.size());
@@ -287,6 +282,7 @@ Prompt make_prompt(Context const& context, PromptSettings const& settings, Budge
         std::move(references) + settings.document_prefix + context.prefix.substr(start, stable - start),
         std::string(active) + settings.suffix_label + context.suffix,
         std::clamp(budget.output_tokens, std::uint32_t{16}, max_output_tokens), multiline };
+    result.scope = edit_scope(context, multiline);
     for (auto const& example : settings.examples)
         result.examples.emplace_back(settings.document_prefix + example.prefix + settings.suffix_label + example.suffix,
             example.response);

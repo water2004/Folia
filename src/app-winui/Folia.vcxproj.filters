@@ -501,6 +501,9 @@
     <ClCompile Include="completion\CompletionWorkspaceContext.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
+    <ClCompile Include="completion\completion_syntax.ixx">
+      <Filter>AI Completion</Filter>
+    </ClCompile>
     <ClCompile Include="..\ai\agent\Agent.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>

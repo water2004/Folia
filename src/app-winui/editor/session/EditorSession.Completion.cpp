@@ -12,6 +12,11 @@ namespace winrt::Folia {
 namespace {
 using namespace folia::completion;
 
+struct SyntaxPosition {
+    Structure structure;
+    std::u32string_view prefix;
+};
+
 std::optional<Structure> pending_opening(std::u32string_view line, std::size_t offset,
     folia::MarkdownDialect const& dialect) {
     if (offset != line.size() || line.size() > max_line_tail || line.find_first_of(U"\r\n") != line.npos) return {};
@@ -24,7 +29,7 @@ std::optional<Structure> pending_opening(std::u32string_view line, std::size_t o
     return {};
 }
 
-Structure raw_structure(folia::BlockNode const& block, std::size_t offset) {
+SyntaxPosition raw_structure(folia::BlockNode const& block, std::size_t offset) {
     Structure shape{block.kind == folia::BlockKind::MathBlock ? Block::Math : Block::Code};
     auto const& source = block.block_source.source();
     auto const& tree = block.block_source.tree();
@@ -45,10 +50,13 @@ Structure raw_structure(folia::BlockNode const& block, std::size_t offset) {
     }
     shape.empty_body = tree.content.size() <= max_line_tail &&
         tree.content.find_first_not_of(U" \t\r\n") == tree.content.npos;
-    return shape;
+    const auto body = folia::block_source_content_range(block.block_source);
+    const auto prefix = shape.block == Block::Math && offset >= body.start
+        ? std::u32string_view(source).substr(body.start, offset - body.start) : std::u32string_view{};
+    return {std::move(shape), prefix};
 }
 
-std::optional<Structure> inline_math_structure(folia::InlineCstNodes const& nodes,
+std::optional<SyntaxPosition> inline_math_structure(folia::InlineCstNodes const& nodes,
     std::u32string_view source, std::size_t offset) {
     for (auto const& node : nodes) {
         if (node.range.start > offset) break;
@@ -59,36 +67,38 @@ std::optional<Structure> inline_math_structure(folia::InlineCstNodes const& node
         if (!ranges || !ranges->content.covers(offset)) continue;
         const auto opening = source.substr(ranges->opening.start, ranges->opening.length());
         if (opening != U"$" && opening != U"\\(") continue;
-        return Structure{.block = Block::Math, .closing = opening == U"$" ? U"$" : U"\\)",
-            .inline_only = true, .closing_present = ranges->closing.has_value()};
+        return SyntaxPosition{{.block = Block::Math, .closing = opening == U"$" ? U"$" : U"\\)",
+            .inline_only = true, .closing_present = ranges->closing.has_value()},
+            source.substr(ranges->content.start, offset - ranges->content.start)};
     }
     return {};
 }
 
-Structure document_structure(folia::EditorDocument const& document, folia::BlockNode const& block,
+SyntaxPosition document_structure(folia::EditorDocument const& document, folia::BlockNode const& block,
     folia::TextPosition caret) {
-    Structure result;
+    SyntaxPosition result;
+    auto& structure = result.structure;
     using folia::BlockKind;
     if (block.kind == BlockKind::MathBlock || block.kind == BlockKind::CodeBlock)
         result = raw_structure(block, caret.source_offset);
     else if (auto opening = block.kind == BlockKind::Paragraph
         ? pending_opening(block.inline_content().source, caret.source_offset, document.dialect) : std::nullopt)
-        result = std::move(*opening);
+        structure = std::move(*opening);
     else if (auto math = inline_math_structure(block.inline_content().tree.nodes,
         block.inline_content().source, caret.source_offset)) result = std::move(*math);
-    else if (block.kind == BlockKind::Heading || block.kind == BlockKind::CalloutTitle) result.block = Block::Heading;
-    else if (block.kind == BlockKind::TableCell) result.block = Block::Cell;
+    else if (block.kind == BlockKind::Heading || block.kind == BlockKind::CalloutTitle) structure.block = Block::Heading;
+    else if (block.kind == BlockKind::TableCell) structure.block = Block::Cell;
     auto owner = block.id;
-    while (result.depth < max_line_tail) {
+    while (structure.depth < max_line_tail) {
         const auto locator = document.cached_block_locators.find(owner.v);
         if (locator == document.cached_block_locators.end()) break;
         owner = locator->second.parent_id;
         const auto* parent = folia::find_document_block(document, owner);
         if (!parent || parent->kind == BlockKind::Document) break;
-        ++result.depth;
-        if (result.block != Block::Prose) continue;
-        if (parent->kind == BlockKind::ListItem || parent->kind == BlockKind::TaskListItem) result.block = Block::List;
-        if (parent->kind == BlockKind::BlockQuote || parent->kind == BlockKind::Callout) result.block = Block::Quote;
+        ++structure.depth;
+        if (structure.block != Block::Prose) continue;
+        if (parent->kind == BlockKind::ListItem || parent->kind == BlockKind::TaskListItem) structure.block = Block::List;
+        if (parent->kind == BlockKind::BlockQuote || parent->kind == BlockKind::Callout) structure.block = Block::Quote;
     }
     return result;
 }
@@ -103,14 +113,10 @@ std::string excerpt(std::u32string_view text, std::size_t limit) {
     return result;
 }
 
-void add_structure(Context& context) {
-    static constexpr std::array labels{"paragraph", "heading", "list item", "quotation", "table cell", "code block", "math"};
-    auto const& structure = context.structure;
-    if (structure.block == Block::Math || (structure.block == Block::Prose && !structure.depth)) return;
-    std::string text = labels.at(static_cast<std::size_t>(structure.block));
-    if (structure.depth) text += ", nested in " + std::to_string(structure.depth) + " containers";
-    if (!structure.closing.empty()) text += "\nClosing marker: " + excerpt(structure.closing, 128);
-    context.references.push_back({ReferenceKind::Related, "Markdown structure at the cursor:", std::move(text)});
+void capture_syntax_prefix(Context& context, std::u32string_view prefix) {
+    if (prefix.empty()) return;
+    const auto count = std::ranges::count_if(context.prefix, [](unsigned char byte) { return (byte & 0xc0) != 0x80; });
+    context.syntax_prefix = prefix.substr(prefix.size() - (std::min)(prefix.size(), static_cast<std::size_t>(count)));
 }
 }
 
@@ -120,13 +126,13 @@ std::optional<Context> EditorSession::CaptureCompletionContext(Budget budget) co
     auto const& document = core_->editor.document();
     if (auto editor = core_->editor.source_editor()) {
         const auto offset = editor->selection().active;
-        Structure structure;
+        SyntaxPosition syntax;
         if (auto position = core_->editor.document_position_at_source_offset(offset, selection.active.affinity)) {
             if (auto const* block = folia::find_document_block(document, position->container_id))
-                structure = document_structure(document, *block, *position);
+                syntax = document_structure(document, *block, *position);
         }
-        auto context = capture(editor->source(), offset, {}, budget, {}, "\n", std::move(structure));
-        add_structure(context);
+        auto context = capture(editor->source(), offset, {}, budget, {}, "\n", std::move(syntax.structure));
+        capture_syntax_prefix(context, syntax.prefix);
         return context;
     }
 
@@ -134,7 +140,7 @@ std::optional<Context> EditorSession::CaptureCompletionContext(Budget budget) co
     if (!block) return {};
     auto source = folia::editable_block_text_view(*block);
     if (!source || *source == U"\ufffc") return {};
-    auto structure = document_structure(document, *block, selection.active);
+    auto syntax = document_structure(document, *block, selection.active);
     std::vector<std::u32string_view> preceding, following;
     std::optional<std::string> heading;
     if (const auto active = document.cached_editable_index.find(block->id.v); active != document.cached_editable_index.end()) {
@@ -160,8 +166,8 @@ std::optional<Context> EditorSession::CaptureCompletionContext(Budget budget) co
             } else remaining -= 2;
         }
     }
-    auto context = capture(*source, selection.active.source_offset, preceding, budget, following, "\n\n", std::move(structure));
-    add_structure(context);
+    auto context = capture(*source, selection.active.source_offset, preceding, budget, following, "\n\n", std::move(syntax.structure));
+    capture_syntax_prefix(context, syntax.prefix);
     if (heading && !heading->empty())
         context.references.push_back({ReferenceKind::Document, "Current section:", std::move(*heading)});
     for (auto edit : core_->completionEdits) {

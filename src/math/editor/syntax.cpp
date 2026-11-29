@@ -97,7 +97,7 @@ namespace folia::math::editor {
                     else if (type == "number") kind = TokenKind::Number;
                     else if (type == "identifier") kind = environment ? TokenKind::Environment : text ? TokenKind::Text : TokenKind::Identifier;
                     else if (PlainDelimiter(type) || delimiter) kind = TokenKind::Delimiter;
-                    result.tokens.push_back({range, kind});
+                    result.tokens.push_back({range, kind, text});
                     if (!delimiter) if (auto shape = PlainDelimiter(type))
                         delimiters.push_back({range, shape->first, shape->second, {}, range});
                     continue;

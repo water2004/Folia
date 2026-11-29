@@ -3,6 +3,7 @@
 #include <unicode/ubrk.h>
 #include "editor/rendering/layout/EditorContentPreparation.h"
 #include "settings/storage/CompletionPromptSettings.h"
+import folia.app.completion_syntax;
 import folia.markdown.utf;
 
 namespace winrt::Folia {
@@ -179,13 +180,17 @@ void InlineCompletionController::Request() {
     };
     const auto cap = (std::min)(budget_.proposal_characters, std::size_t{512});
     const auto multiline = prompt.multiline;
-    auto observe = [context = std::move(*current), multiline, cap, post,
-        text = std::u32string{}, published = false](std::u32string_view delta) mutable {
+    auto observe = [context = std::move(*current), multiline, budget = budget_, cap, post,
+        text = std::u32string{}, parsedThrough = std::size_t{}, published = false](std::u32string_view delta) mutable {
         if (published || text.size() > cap) return;
         text.append(delta.substr(0, cap + 1 - text.size()));
-        if (auto boundary = first_boundary(text, context, multiline); boundary && *boundary <= cap) {
+        const auto lineEnd = text.find_last_of(U"\r\n");
+        if (lineEnd == text.npos || lineEnd + 1 <= parsedThrough) return;
+        parsedThrough = lineEnd + 1;
+        auto parts = SplitCompletion(std::u32string_view(text).substr(0, parsedThrough), context, multiline, budget);
+        if (parts.boundary && !parts.first.empty() && parts.first.size() <= cap) {
             published = true;
-            post(CompletionResult{text.substr(0, *boundary)}, false);
+            post(CompletionResult{std::u32string(parts.first)}, false);
         }
     };
     service_->Submit(config_, std::move(prompt),
@@ -205,13 +210,9 @@ void InlineCompletionController::Deliver(std::uint64_t id, CompletionResult resu
     }
     auto proposed = std::u32string_view(result.text);
     if (finished) {
-        if (auto boundary = first_boundary(proposed, request.original, request.multiline)) {
-            auto const& structure = request.original.structure;
-            if (request.multiline && (structure.block != Block::Math ||
-                (structure.opening_line && !structure.closing_present)))
-                request.remainder = proposed.substr(*boundary);
-            proposed = proposed.substr(0, *boundary);
-        }
+        auto parts = SplitCompletion(proposed, request.original, request.multiline, budget_);
+        request.remainder = parts.remaining;
+        proposed = parts.first;
         if (request.accepted) { ContinueAccepted(); return; }
     }
     if (request.offered) return;
@@ -253,11 +254,10 @@ void InlineCompletionController::ContinueAccepted() {
         }
         if (!request.remainder.empty()) {
             if (auto current = Snapshot()) {
-                auto tail = std::u32string_view(request.remainder);
-                auto boundary = first_boundary(tail, *current, true);
-                auto edit = make_edit(tail.substr(0, boundary.value_or(tail.size())), *current, budget_);
+                auto parts = SplitCompletion(request.remainder, *current, true, budget_);
+                auto edit = make_edit(parts.first, *current, budget_);
                 if (edit && !edit->empty()) {
-                    request.remainder.erase(0, boundary.value_or(tail.size()));
+                    request.remainder.erase(0, request.remainder.size() - parts.remaining.size());
                     request.accepted = false;
                     cache_.put(*current, *edit);
                     Present(*current, std::move(*edit));

@@ -115,12 +115,17 @@ the next line. The preview uses existing native diff and selection logic. A
 proposal is applied through the original semantic paste transaction so source
 and rich editing share the same undo contract.
 
-The source and rich views resolve formula scope from the same document tree.
-An inline formula requests LaTeX on the current line. A display formula asks
-for its body and identifies whether the document already owns the closer.
-Reply processing discards new outer wrappers and stops at an existing closer,
-keeping later prose outside the proposal. TeX groups can contain text and
-inline expressions.
+The source and rich views resolve editing scope from the same document tree.
+Scope, line mode and delimiter ownership travel alongside the source prefix and
+suffix. The HTTP adapters format these fields for the chat-style APIs using the
+shared prompt template. They place changing scope data after the cacheable prefix.
+
+Before a formula proposal is shown, the cutter parses the bounded formula
+prefix followed by the reply with the existing TeX editing grammar. It also
+uses the Markdown line recognizer for fences. A new outer wrapper discards the
+candidate. A repeated closer stops the proposal at the existing boundary, and
+source after it stays outside the formula. Text commands retain their own inline
+math tokens. Streamed and final proposals use the same cutter.
 
 The first completed line or Markdown unit can be published from the stream.
 In multiline mode, further units in the same response can be offered after

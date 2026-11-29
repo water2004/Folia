@@ -40,44 +40,6 @@ std::optional<std::size_t> repeated_next_line(std::u32string_view candidate, std
     return {};
 }
 
-std::size_t math_delimiter_length(std::u32string_view text) {
-    if (text.front() == U'$') return text.starts_with(U"$$") ? 2 : 1;
-    if (text.front() == U'\\' && text.size() >= 2 && std::u32string_view(U"[]()").contains(text[1])) return 2;
-    if (text.front() == U'`' || text.front() == U'~') {
-        const auto count = std::min(text.find_first_not_of(text.front()), text.size());
-        if (count >= 3) return count;
-    }
-    return 0;
-}
-
-std::optional<std::size_t> math_body_end(std::u32string_view text, Structure const& structure) {
-    std::size_t groups = 0;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        auto rest = text.substr(at);
-        if (const auto length = math_delimiter_length(rest)) {
-            const auto marker = rest.substr(0, length);
-            if (marker == structure.closing) {
-                if (!structure.closing_present) return at + length;
-                const auto line_break = at ? text.rfind(U'\n', at - 1) : text.npos;
-                if (line_break != text.npos && trim_horizontal(text.substr(line_break + 1, at - line_break - 1)).empty())
-                    return line_break;
-                return at;
-            }
-            // TeX groups can contain literal text and nested inline TeX.
-            // An outer Markdown delimiter would leave the active formula.
-            if (!groups) return {};
-            at += length - 1;
-        } else if (text[at] == U'\\' && at + 1 < text.size()) {
-            ++at;
-        } else if (text[at] == U'{') {
-            ++groups;
-        } else if (text[at] == U'}' && groups) {
-            --groups;
-        }
-    }
-    return text.size();
-}
-
 struct Alignment {
     Edit const& edit;
     std::size_t width;
@@ -128,11 +90,6 @@ std::optional<Edit> make_edit(std::u32string_view text, Context const& context, 
             if (i + 1 < text.size() && text[i + 1] == U'\n') ++i;
         } else if (ch >= 32 || ch == U'\n' || ch == U'\t') result.after += ch;
         else return {};
-    }
-    if (context.structure.block == Block::Math) {
-        const auto end = math_body_end(result.after, context.structure);
-        if (!end) return Edit{};
-        result.after.resize(*end);
     }
     if (auto repeated = repeated_next_line(result.after, scalars(context.suffix)))
         result.after.resize(*repeated);

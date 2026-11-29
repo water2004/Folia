@@ -23,13 +23,15 @@ CompletionResult RequestCompletionHttp(CompletionConfig const& config, folia::co
         add(MessageRole::User, source); add(MessageRole::Assistant, response);
     }
     auto protocol = static_cast<ApiProtocol>(config.protocol);
+    auto cursor = prompt.cursor;
+    if (!prompt.scope.empty()) cursor += "\n\n" + prompt.scope;
     model.stablePrefixOnly = config.explicitPromptCache && SupportsCacheBreakpoints(config.cacheDialect, protocol, config.model, true);
     if (model.stablePrefixOnly && !prompt.context.empty()) {
         add(MessageRole::User, prompt.context);
         model.messages.back().content.front().cacheBoundary = true;
-        model.messages.back().content.push_back({ContentKind::Text, prompt.cursor});
+        model.messages.back().content.push_back({ContentKind::Text, std::move(cursor)});
     } else {
-        add(MessageRole::User, prompt.context + prompt.cursor);
+        add(MessageRole::User, prompt.context + cursor);
     }
     auto request = BuildRequest(protocol, model, {.explicitThinkingToggle = config.explicitThinkingToggle, .cache = config.cacheDialect});
     models::TextDelta delta;

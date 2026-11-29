@@ -38,6 +38,7 @@ struct Context {
     bool tail_complete = true;
     Structure structure;
     std::vector<Reference> references;
+    std::u32string syntax_prefix;
     bool at_opening_line_end() const { return structure.opening_line && line_tail.empty(); }
     bool operator==(Context const&) const = default;
 };
@@ -46,6 +47,7 @@ struct Prompt {
     std::uint32_t output_tokens = 128;
     bool multiline = false;
     std::vector<std::pair<std::string, std::string>> examples;
+    std::string scope;
 };
 enum class Eagerness { Conservative, Balanced, Proactive };
 struct PromptSettings {

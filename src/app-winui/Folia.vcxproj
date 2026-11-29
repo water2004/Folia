@@ -1031,6 +1031,7 @@
     </ClCompile>
     <ClCompile Include="completion\InlineCompletionController.cpp" />
     <ClCompile Include="completion\CompletionWorkspaceContext.cpp" />
+    <ClCompile Include="completion\completion_syntax.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="MainWindow.Completion.cpp" />
     <ClCompile Include="settings\views\SettingsView.Completion.cpp" />
     <ClCompile Include="settings\views\SettingsView.Providers.cpp" />

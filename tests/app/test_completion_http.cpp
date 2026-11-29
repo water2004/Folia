@@ -144,7 +144,7 @@ suite completion_http_tests = [] {
             auto content = user.GetNamedValue(L"content");
             auto text = content.ValueType() == winrt::Windows::Data::Json::JsonValueType::String
                 ? content.GetString() : content.GetArray().GetObjectAt(0).GetNamedString(L"text");
-            expect(winrt::to_string(text) == prompt.context + prompt.cursor);
+            expect(winrt::to_string(text) == prompt.context + prompt.cursor + "\n\n" + prompt.scope);
             auto sampleAt = protocol == 2 ? 0u : 1u;
             expect(messages.GetObjectAt(sampleAt).GetNamedString(L"role") == L"user");
             auto sampleReply = messages.GetObjectAt(sampleAt + 1);
@@ -198,8 +198,8 @@ suite completion_http_tests = [] {
         expect(a.GetObjectAt(0).GetNamedObject(L"prompt_cache_breakpoint").GetNamedString(L"mode") == L"explicit");
         expect(a.GetObjectAt(0).GetNamedString(L"type") == L"input_text");
         expect(winrt::to_string(a.GetObjectAt(0).GetNamedString(L"text")) == first.context);
-        expect(winrt::to_string(a.GetObjectAt(1).GetNamedString(L"text")) == first.cursor);
-        expect(winrt::to_string(b.GetObjectAt(1).GetNamedString(L"text")) == second.cursor);
+        expect(winrt::to_string(a.GetObjectAt(1).GetNamedString(L"text")) == first.cursor + "\n\n" + first.scope);
+        expect(winrt::to_string(b.GetObjectAt(1).GetNamedString(L"text")) == second.cursor + "\n\n" + second.scope);
         expect(first.cursor != second.cursor);
         expect(!a.GetObjectAt(1).HasKey(L"prompt_cache_breakpoint"));
         for (int protocol : {0, 2}) {

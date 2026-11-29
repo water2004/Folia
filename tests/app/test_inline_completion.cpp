@@ -4,6 +4,7 @@
 #include "completion/InlineCompletionController.h"
 #include "completion/CompletionWorkspaceContext.h"
 #include "editor/rendering/layout/EditorContentPreparation.h"
+import folia.app.completion_syntax;
 import folia.markdown.instrumentation;
 import folia.markdown.block_source;
 import folia.markdown.utf;
@@ -55,6 +56,28 @@ struct Fixture {
     bool Wait() { return Pump([&] { return controller->Active() || !error.empty(); }); }
 };
 suite inline_completion_tests = [] {
+    "completion splits formula replies using existing TeX tokens and Markdown fences"_test = [] {
+        using namespace folia::completion;
+        Context math{.structure = {.block = Block::Math, .closing = U"\\]", .closing_present = true}};
+        for (auto reply : {U"根据 \u03b1 的定义，写出 \\(x\\) 的值\n\\[\nx^2\n\\]", U"```latex\nx^2\n```", U"\\]"})
+            expect(SplitCompletion(reply, math, true).first.empty());
+
+        auto parsed = SplitCompletion(U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2\r\n\\]\r\n普通正文", math, true);
+        expect(parsed.first == U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2");
+        expect(parsed.boundary && parsed.remaining.empty());
+
+        math.syntax_prefix = U"x^2\\text{";
+        auto text = SplitCompletion(U"其中 $x>0$}\n\\]", math, true);
+        expect(text.first == U"其中 $x>0$}");
+        math.syntax_prefix = U"x^2+\\";
+        expect(SplitCompletion(U"[\nx^2\n\\]", math, true).first.empty());
+
+        math.syntax_prefix.clear();
+        math.structure.closing_present = false;
+        math.structure.opening_line = true;
+        const auto completed = SplitCompletion(U"\nx^2\n\\]\n\nThe next paragraph.", math, true);
+        expect(completed.first == U"\nx^2\n\\]" && completed.remaining == U"\n\nThe next paragraph.");
+    };
     "completion keeps both editor views inside an existing display formula"_test = [] {
         for (bool sourceMode : {false, true}) {
             for (bool useful : {false, true}) {

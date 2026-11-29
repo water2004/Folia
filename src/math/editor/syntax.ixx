@@ -11,6 +11,7 @@ export namespace folia::math::editor {
     enum class TokenKind { Command, Number, Identifier, Operator, Delimiter, Comment, Text, Environment };
     struct SyntaxToken {
         SourceRange range; TokenKind kind;
+        bool inside_text = false;
         friend bool operator==(SyntaxToken const&, SyntaxToken const&) = default;
     };
     struct BracketPair {
