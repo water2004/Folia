@@ -118,6 +118,7 @@ namespace winrt::Folia
 
         std::uint64_t modelRevision = 0;
         std::uint64_t completionGeneration = 0;
+        folia::NodeId completionOwner{};
         folia::TextSelection selection{};
         float documentWidth = 0.0f;
         float totalHeight = 0.0f;

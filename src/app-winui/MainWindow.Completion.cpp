@@ -12,7 +12,7 @@ namespace {
         models::ConfiguredModel const& model, models::ProviderConnection const& provider, std::string_view effort) {
         config.baseUrl = provider.baseUrl;
         config.model = model.upstream;
-        config.protocol = static_cast<int>(provider.protocol);
+        config.protocol = provider.protocol;
         config.fullUrl = provider.fullUrl;
         config.reasoningEffort = model.ResolveEffort(effort);
         config.modelOutputLimit = model.maxOutputTokens;
@@ -45,13 +45,15 @@ void MainWindow::ConfigureInlineCompletion(folia::platform::completion::Completi
     }
     winrt::Folia::InlineCompletionController::References references;
     if (config.openTabContext) {
-        references = [this, index = winrt::Folia::CompletionWorkspaceContext{}](auto& context) mutable {
-            index.Append(context, workspaceDocuments, folderExplorer.RootPath());
+        references = [this, index = winrt::Folia::CompletionWorkspaceContext(config.referenceDocumentCharacters)]() mutable {
+            return index.Capture(workspaceDocuments, folderExplorer.RootPath());
         };
     }
     inlineCompletion = std::make_shared<winrt::Folia::InlineCompletionController>(editorSession(), config,
         DispatcherQueue(), [this](auto const& command) {
-            if (command.paste_range) keyboardController.PrepareSourceEdit(*command.paste_range);
+            const auto caret = editorSession().Selection().active;
+            keyboardController.PrepareSourceEdit({caret.container_id,
+                {caret.source_offset, caret.source_offset + command.source_to_replace.size()}});
             return ExecuteEditorCommand(command);
         },
         [this] { RenderEditorSurface(); }, [this](auto state, std::string const& text) { UpdateCompletionStatus(state, text); },

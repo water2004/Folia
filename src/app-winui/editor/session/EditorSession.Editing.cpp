@@ -159,6 +159,7 @@ namespace winrt::Folia
             if (!core_->editor.execute_command(command)) return false;
             if (core_->editor.source_editor()->revision() == previousRevision) return true;
             ++revision_;
+            if (auto change = core_->editor.take_last_document_change()) RecordCompletionEdits(*change);
             core_->characterCount = core_->editor.source_editor()->source().size();
             RebuildRenderModel();
             return true;

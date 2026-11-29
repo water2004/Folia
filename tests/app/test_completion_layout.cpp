@@ -45,6 +45,11 @@ suite completion_layout_tests = [] {
         expect(document->blocks.back().Visuals().layout.Get() == untouched) << "unaffected layout reused after suggestion";
         frame.completion = winrt::Folia::detail::EditorCompletionPreview{frame.selection.active, U" hi", 2};
         prepare(); expect(document->blocks.front().Visuals().display.text.find(U"generated") == std::u32string::npos);
+        // A render can move the caret to a new owner before the controller
+        // retires the preview. Its previous source block still owns the layout.
+        frame.selection = folia::TextSelection::caret({frame.renderModel.blocks.back().source_span.container_id, 0});
+        prepare();
+        expect(document->blocks.front().Visuals().display.text.find(U" hi") != std::u32string::npos);
         frame.completion.reset(); prepare();
         expect(document->blocks.front().height == baseline) << "original height restored";
         expect(std::ranges::none_of(document->blocks.front().Visuals().display.ranges, [](auto const& range) { return range.completion; }));

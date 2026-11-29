@@ -70,6 +70,20 @@ struct ReasoningOptions {
     bool summary{};
 };
 enum class WebSearchDialect { Standard, DeepSeek, OpenRouter };
+struct CatalogModel {
+    std::string id, name;
+    std::vector<std::string> reasoningEfforts;
+    std::optional<std::uint32_t> maxInputTokens, maxOutputTokens;
+    bool vision = false;
+    bool webSearch = false;
+    std::optional<WebSearchDialect> searchFormat;
+    bool webFetch = false;
+};
+struct ModelCatalogPage {
+    std::vector<CatalogModel> models;
+    std::string next;
+};
+
 struct ProviderRequestOptions {
     WebSearchDialect search = WebSearchDialect::Standard;
     bool explicitThinkingToggle = false;

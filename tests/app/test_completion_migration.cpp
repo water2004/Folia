@@ -19,7 +19,7 @@ namespace {
             auto count = models::Profiles().size();
             folia::platform::completion::CompletionConfig legacy;
             legacy.baseUrl = "https://migration-test.invalid/v1";
-            legacy.protocol = static_cast<int>(models::ApiProtocol::Responses);
+            legacy.protocol = models::ApiProtocol::Responses;
             legacy.model = "migration-test";
             legacy.reasoningEffort = "none";
 
@@ -73,7 +73,8 @@ namespace {
             expect(loaded.loadedFromFile && loaded.diagnostic.empty());
             expect(loaded.settings.appearance.autoHideTools && loaded.settings.completion.enabled);
             expect(loaded.settings.completion.contextKB == 12_u);
-            expect(loaded.settings.completion.outputTokens == 96_u);
+            expect(loaded.settings.completion.suggestionCharacters == 512_u);
+            expect(loaded.settings.completion.referenceDocumentCharacters == 10'000_u);
             expect(loaded.settings.completionModelId == profile.models.front().id);
             expect(raw.value("futureSetting", std::string{}) == "preserved");
             expect(raw.at("schemaVersion") == 6);
@@ -82,6 +83,13 @@ namespace {
             expect(raw.at("completion").value("modelId", std::string{}) == profile.models.front().id);
             expect(static_cast<bool>(LoadAppSettings().settings == loaded.settings));
             expect(models::Profiles().size() == count);
+
+            loaded.settings.completion.suggestionCharacters = 128;
+            loaded.settings.completion.referenceDocumentCharacters = 25'000;
+            expect(!SaveAppSettings(loaded.settings).has_value());
+            expect(LoadAppSettings().settings.completion.suggestionCharacters == 128_u);
+            expect(LoadAppSettings().settings.completion.referenceDocumentCharacters == 25'000_u);
+            expect(!records::Read(path).at("completion").contains("outputTokens"));
         };
     };
 }

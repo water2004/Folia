@@ -15,7 +15,7 @@ suite completion_settings_tests = [] {
         auto json = SerializeCompletionPromptSettings(settings);
         auto reloaded = ParseCompletionPromptSettings(json);
         expect(reloaded == settings);
-        auto first = folia::completion::make_prompt({"$", {}, U"$"}, reloaded);
+        auto first = folia::completion::make_prompt({"$", {}, U"$"}, reloaded, folia::completion::LineMode::SingleLine);
         expect(first.instructions.contains("Custom 中文"));
         expect(first.examples.size() == 1_u);
         expect(first.examples[0].second == "llo");

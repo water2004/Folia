@@ -1,4 +1,5 @@
 #pragma once
+#include "completion/CompletionWorkspaceContext.h"
 #include "windows/completion/CompletionService.h"
 #include "editor/session/EditorSession.h"
 
@@ -11,7 +12,7 @@ enum class CompletionState { Idle, Requesting, Ready, Empty, BudgetExhausted, Fa
 class InlineCompletionController : public std::enable_shared_from_this<InlineCompletionController> {
 public:
     using Execute = std::function<bool(folia::Command const&)>;
-    using References = std::function<void(folia::completion::Context&)>;
+    using References = std::function<CompletionWorkspaceContext::Lookup()>;
     InlineCompletionController(EditorSession&, CompletionConfig,
         Microsoft::UI::Dispatching::DispatcherQueue, Execute, std::function<void()> render,
         std::function<void(CompletionState, std::string const&)> status, CompletionService::Transport transport = {},
@@ -29,14 +30,13 @@ private:
     struct RequestState {
         folia::completion::Context original;
         folia::TextPosition anchor;
-        bool multiline = false;
+        folia::completion::LineMode mode;
         bool offered = false, accepted = false, finished = false;
         std::u32string remainder;
     };
-    void Schedule(std::chrono::milliseconds delay = std::chrono::milliseconds(300));
+    void Schedule();
     void Request();
     void Deliver(std::uint64_t, CompletionResult, bool finished);
-    std::optional<folia::completion::Context> Snapshot() const;
     bool Present(folia::completion::Context const&, folia::completion::Edit);
     void ContinueAccepted();
     void SetState(CompletionState, std::string const& error = {});

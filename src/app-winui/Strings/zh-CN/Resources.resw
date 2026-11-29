@@ -365,11 +365,14 @@
   <data name="AIEagernessDescription" xml:space="preserve"><value>通过提示词控制是否主动建议，与模型推理力度独立。积极档会在存在多种写法时尝试简短续写，但不保证每次都有建议。</value></data>
   <data name="AIReasoning" xml:space="preserve"><value>推理力度</value></data>
   <data name="AIReasoningDefault" xml:space="preserve"><value>服务默认</value></data>
-  <data name="AIContextKB" xml:space="preserve"><value>上下文大小（KB，1–64）</value></data>
-  <data name="AICompletionOpenTabs" xml:space="preserve"><value>参考打开的文档</value></data>
+  <data name="AIContextKB" xml:space="preserve"><value>上下文大小</value></data>
+  <data name="AIContextSizeOption" xml:space="preserve"><value>{0} KB</value></data>
+  <data name="AICompletionOpenTabs" xml:space="preserve"><value>参考其他打开的文档</value></data>
   <data name="AICompletionOpenTabsDescription" xml:space="preserve"><value>将当前工作区内其他已打开的 Markdown 文档中的相关片段发送给补全模型。</value></data>
-  <data name="AIOutputTokens" xml:space="preserve"><value>最大输出 token（16–4096）</value></data>
-  <data name="AIBudgetInvalid" xml:space="preserve"><value>请输入整数：上下文为 1–64 KB，输出为 16–4096 token。</value></data>
+  <data name="AICompletionReferenceLimit" xml:space="preserve"><value>候选文档大小上限</value></data>
+  <data name="AICompletionReferenceLimitDescription" xml:space="preserve"><value>只在此大小以内的页签中查找相似片段。</value></data>
+  <data name="AICompletionLength" xml:space="preserve"><value>建议长度</value></data>
+  <data name="AICompletionCharacterOption" xml:space="preserve"><value>{0} 字符</value></data>
   <data name="AIRequesting" xml:space="preserve"><value>AI：正在生成…</value></data>
   <data name="AIReady" xml:space="preserve"><value>AI：Tab 接受</value></data>
   <data name="AINoSuggestion" xml:space="preserve"><value>AI：暂无建议</value></data>

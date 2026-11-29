@@ -9,40 +9,27 @@ import std;
 import folia.ai.providers;
 
 namespace folia::platform::completion {
-std::string ResolveCompletionEndpoint(CompletionConfig const& config) {
-    return models::Endpoint(config.baseUrl, static_cast<ai::ApiProtocol>(config.protocol), models::Route::Model, config.fullUrl);
-}
-std::string ResolveCompletionModelsEndpoint(CompletionConfig const& config) {
-    if (!config.catalogUrl.empty()) {
-        models::ValidateUrl(config.catalogUrl);
-        return config.catalogUrl;
-    }
-    return models::Endpoint(config.baseUrl, static_cast<ai::ApiProtocol>(config.protocol), models::Route::Catalog, config.fullUrl);
-}
-std::string ValidateCompletionService(CompletionConfig const& config) {
+std::string ValidateCompletionConfig(CompletionConfig const& config) {
     try {
-        (void)ResolveCompletionEndpoint(config);
-        if (!config.catalogUrl.empty()) models::ValidateUrl(config.catalogUrl);
+        (void)models::Endpoint(config.baseUrl, config.protocol, models::Route::Model, config.fullUrl);
     }
     catch (std::exception const& error) { return error.what(); }
     catch (winrt::hresult_error const&) { return "Invalid completion base URL."; }
-    return {};
-}
-std::string ValidateCompletionConfig(CompletionConfig const& config) {
-    if (auto error = ValidateCompletionService(config); !error.empty()) return error;
     if (config.model.empty() || config.model.size() > 128 || config.model.find_first_of("\r\n") != std::string::npos)
         return "Choose a completion model (up to 128 bytes, without line breaks).";
-    if (!folia::ai::SupportsReasoningOptions(static_cast<folia::ai::ApiProtocol>(config.protocol), {config.reasoningEffort}))
+    if (!folia::ai::SupportsReasoningOptions(config.protocol, {config.reasoningEffort}))
         return "Reasoning effort is unsupported for the selected protocol.";
     if (config.eagerness < folia::completion::Eagerness::Conservative || config.eagerness > folia::completion::Eagerness::Proactive)
         return "Invalid completion eagerness.";
     if (config.contextKB < 1 || config.contextKB > folia::completion::max_context_bytes / 1000
-        || config.outputTokens < 16 || config.outputTokens > folia::completion::max_output_tokens)
-        return "Completion context must be 1–64 KB and output must be 16–4096 tokens.";
+        || config.suggestionCharacters < 1 || config.suggestionCharacters > folia::completion::max_proposal_characters
+        || config.referenceDocumentCharacters < 1
+        || config.referenceDocumentCharacters > folia::completion::max_reference_document_characters)
+        return "Invalid completion context, suggestion or reference document size.";
     return {};
 }
 struct CompletionService::State {
-    struct Job { CompletionConfig config; folia::completion::Prompt prompt; Deliver deliver; Observe observe; std::stop_source stop; };
+    struct Job { CompletionConfig config; Prepare prepare; Deliver deliver; Observe observe; std::stop_source stop; };
     std::mutex mutex;
     std::condition_variable wake;
     std::optional<Job> pending;
@@ -64,8 +51,15 @@ CompletionService::CompletionService(Transport transport) : state_(std::make_sha
                 job = std::move(state->pending); state->pending.reset(); state->active = job->stop;
             }
             CompletionResult result;
-            try { result = state->transport(job->config, job->prompt, job->stop.get_token(), job->observe); }
+            const auto stop = job->stop.get_token();
+            try {
+                if (stop.stop_requested()) continue;
+                auto prompt = job->prepare(job->config, stop);
+                if (stop.stop_requested()) continue;
+                result = state->transport(job->config, prompt, stop, job->observe);
+            }
             catch (std::exception const& e) { result.error = e.what(); }
+            catch (winrt::hresult_error const& error) { result.error = winrt::to_string(error.message()); }
             catch (...) { result.error = "Completion failed"; }
             if (!job->stop.stop_requested()) try { job->deliver(std::move(result)); } catch (...) {}
         }
@@ -81,10 +75,10 @@ void CompletionService::Cancel() {
     { std::lock_guard lock(state_->mutex); state_->pending.reset(); stop = state_->active; }
     stop.request_stop();
 }
-void CompletionService::Submit(CompletionConfig config, folia::completion::Prompt prompt, Deliver deliver, Observe observe) {
+void CompletionService::Submit(CompletionConfig config, Prepare prepare, Deliver deliver, Observe observe) {
     Cancel();
     { std::lock_guard lock(state_->mutex);
-      state_->pending = State::Job{std::move(config), std::move(prompt), std::move(deliver), std::move(observe), {}}; }
+      state_->pending = State::Job{std::move(config), std::move(prepare), std::move(deliver), std::move(observe), {}}; }
     state_->wake.notify_one();
 }
 }

@@ -18,7 +18,7 @@ namespace winrt::Folia::implementation {
         static auto& Keyboard(Microsoft::UI::Xaml::Window const& window) { return Impl(window)->keyboardController; }
         static void Configure(Microsoft::UI::Xaml::Window const& window, CompletionService::Transport transport) {
             auto impl = Impl(window);
-            impl->appSettings.completion = CompletionConfig{true, "https://fixture.invalid/v1", "fixture", 0};
+            impl->appSettings.completion = CompletionConfig{true, "https://fixture.invalid/v1", "fixture"};
             impl->latexCompletionController.SetEnabled(true);
             impl->ConfigureInlineCompletion(std::move(transport));
             impl->inlineCompletion->SetFocused(true);
@@ -178,7 +178,8 @@ namespace {
                 expect(Access::Key(f.window, {.key = EditorKey::Tab}));
                 expect(!Access::Latex(f.window).Active());
                 expect(!Access::AI(f.window)->Active());
-                expect(f.Session().EditableSource(selection.active.container_id)->find(U"\\frac{a}{b}") != std::u32string::npos);
+                const auto source = f.Session().EditableSource(selection.active.container_id);
+                expect(source && source->contains(U"\\frac{a}{b}"));
                 expect(Access::Execute(f.window, {.kind = folia::CommandKind::Undo}));
                 auto counts = folia::read_core_operation_counters();
                 expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
@@ -241,7 +242,7 @@ namespace {
             expect(!Access::AI(f.window)->Active());
         };
         "AI edits crossing snippet arguments retire their obsolete tab stops"_test = [] {
-            CompletionWindow f(U"+1}{c}");
+            CompletionWindow f(U"<replace>+1}{c}$</replace>");
             f.Session().SetText(L"$x$");
             auto owner = f.Session().Selection().active.container_id;
             f.Session().SetSelection(folia::TextSelection::caret({owner, 1}));
@@ -250,8 +251,9 @@ namespace {
             Access::Type(f.window, U"x"); f.Ready();
             expect(Access::Key(f.window, {.key = EditorKey::Tab}));
             expect(f.Session().TextUtf8() == "$\\frac{x+1}{c}$");
-            expect(!Access::Keyboard(f.window).HasSnippetSession());
-            expect(f.Session().Selection().active.source_offset <= f.Session().EditableSource(owner)->size());
+            expect(!Access::Keyboard(f.window).HasSnippetSession()) << "a crossed snippet has no tab stops";
+            const auto source = f.Session().EditableSource(owner);
+            expect(source && f.Session().Selection().active.source_offset <= source->size());
         };
     };
 }

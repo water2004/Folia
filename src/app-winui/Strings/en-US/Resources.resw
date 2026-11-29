@@ -365,11 +365,14 @@
   <data name="AIEagernessDescription" xml:space="preserve"><value>Controls how readily the prompt asks for a suggestion, independently of model reasoning. Proactive mode tries a short continuation even when several phrasings are possible; useful suggestions are not guaranteed.</value></data>
   <data name="AIReasoning" xml:space="preserve"><value>Reasoning effort</value></data>
   <data name="AIReasoningDefault" xml:space="preserve"><value>Service default</value></data>
-  <data name="AIContextKB" xml:space="preserve"><value>Context size (KB, 1–64)</value></data>
-  <data name="AICompletionOpenTabs" xml:space="preserve"><value>Use open documents for predictions</value></data>
+  <data name="AIContextKB" xml:space="preserve"><value>Context size</value></data>
+  <data name="AIContextSizeOption" xml:space="preserve"><value>{0} KB</value></data>
+  <data name="AICompletionOpenTabs" xml:space="preserve"><value>Use other open documents</value></data>
   <data name="AICompletionOpenTabsDescription" xml:space="preserve"><value>Send relevant excerpts from other open Markdown documents in this workspace to the configured prediction model.</value></data>
-  <data name="AIOutputTokens" xml:space="preserve"><value>Maximum output tokens (16–4096)</value></data>
-  <data name="AIBudgetInvalid" xml:space="preserve"><value>Enter whole numbers: 1–64 KB of context and 16–4096 output tokens.</value></data>
+  <data name="AICompletionReferenceLimit" xml:space="preserve"><value>Candidate document size limit</value></data>
+  <data name="AICompletionReferenceLimitDescription" xml:space="preserve"><value>Search tabs up to this size for similar passages.</value></data>
+  <data name="AICompletionLength" xml:space="preserve"><value>Suggestion length</value></data>
+  <data name="AICompletionCharacterOption" xml:space="preserve"><value>{0} characters</value></data>
   <data name="AIRequesting" xml:space="preserve"><value>AI: generating…</value></data>
   <data name="AIReady" xml:space="preserve"><value>AI: Tab to accept</value></data>
   <data name="AINoSuggestion" xml:space="preserve"><value>AI: no suggestion</value></data>

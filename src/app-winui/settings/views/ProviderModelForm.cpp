@@ -218,7 +218,7 @@ namespace winrt::Folia::settings_ui {
         catch (hresult_error const& e) { cards::Status(validation_, e.message(), true); }
     }
 
-    void ProviderModelForm::SetCatalog(std::vector<folia::platform::completion::CompletionModel> models) {
+    void ProviderModelForm::SetCatalog(std::vector<folia::ai::CatalogModel> models) {
         choices_.SelectedIndex(-1);
         choices_.Items().Clear();
         catalog_ = std::move(models);

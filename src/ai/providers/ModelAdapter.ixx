@@ -16,6 +16,8 @@ Json BuildRequest(ApiProtocol protocol, ModelRequest const& request, ProviderReq
 using RequestHeaders = std::vector<std::pair<std::string, std::string>>;
 RequestHeaders BuildHeaders(ApiProtocol protocol, std::string_view apiKey);
 ModelResult ParseResponse(ApiProtocol protocol, Json const& response);
+ModelCatalogPage ParseModelCatalogPage(std::string_view json, ApiProtocol protocol,
+    ModelCatalogSchema = ModelCatalogSchema::Protocol);
 std::unique_ptr<IResponseDecoder> CreateStreamDecoder(ApiProtocol protocol);
 bool SupportsCacheBreakpoints(CacheDialect dialect, ApiProtocol protocol, std::string_view model,
                               bool explicitOptIn = false) noexcept;

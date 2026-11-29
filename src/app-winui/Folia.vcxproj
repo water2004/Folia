@@ -1000,9 +1000,11 @@
     <ClCompile Include="..\ai\providers\adapters\chat_completions\HostedActivity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsCppModuleInternalPartition</CompileAs><ObjectFileName>$(IntDir)ai_providers_adapters_chat_completions_HostedActivity.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\adapters\chat_completions\ChatCompletionsParsing.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsCppModuleInternalPartition</CompileAs><ObjectFileName>$(IntDir)ai_providers_adapters_chat_completions_ChatCompletionsParsing.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\adapters\responses\ResponsesParsing.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsCppModuleInternalPartition</CompileAs><ObjectFileName>$(IntDir)ai_providers_adapters_responses_ResponsesParsing.obj</ObjectFileName></ClCompile>
-    <ClCompile Include="..\ai\completion\completion.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\ai\completion\context.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_completion_context.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\completion\edit.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ai\completion\multiline.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_completion_multiline.obj</ObjectFileName></ClCompile>
+    <ClCompile Include="..\ai\completion\prompt.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\ai\providers\ModelCatalog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_providers_catalog.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\adapters\anthropic\Request.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)providers_anthropic_Request.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\adapters\anthropic\Response.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)providers_anthropic_Response.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\adapters\anthropic\StreamDecoder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)providers_anthropic_StreamDecoder.obj</ObjectFileName></ClCompile>
@@ -1031,7 +1033,8 @@
     </ClCompile>
     <ClCompile Include="completion\InlineCompletionController.cpp" />
     <ClCompile Include="completion\CompletionWorkspaceContext.cpp" />
-    <ClCompile Include="completion\completion_syntax.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClInclude Include="completion\InlineCompletionController.h" />
+    <ClInclude Include="completion\CompletionWorkspaceContext.h" />
     <ClCompile Include="MainWindow.Completion.cpp" />
     <ClCompile Include="settings\views\SettingsView.Completion.cpp" />
     <ClCompile Include="settings\views\SettingsView.Providers.cpp" />

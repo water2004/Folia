@@ -24,20 +24,30 @@ std::u32string_view trim_horizontal(std::u32string_view line) {
 }
 
 std::u32string_view first_line(std::u32string_view value) {
-    return value.substr(0, value.find(U'\n'));
+    return value.substr(0, value.find_first_of(U"\r\n"));
 }
 
-std::optional<std::size_t> repeated_next_line(std::u32string_view candidate, std::u32string_view suffix) {
-    auto start = suffix.find_first_not_of(U" \t\n\r");
-    if (start == suffix.npos) return {};
-    const auto next = trim_horizontal(first_line(suffix.substr(start)));
-    for (auto boundary = candidate.find(U'\n'); boundary != candidate.npos;
-        boundary = candidate.find(U'\n', boundary + 1)) {
-        auto line = trim_horizontal(first_line(candidate.substr(boundary + 1)));
+std::optional<std::size_t> repeated_next_line(std::u32string_view candidate, std::u32string_view next) {
+    next = trim_horizontal(next);
+    if (trim_horizontal(first_line(candidate)) == next) return 0;
+    for (auto boundary = candidate.find_first_of(U"\r\n"); boundary != candidate.npos;) {
+        auto start = boundary + 1;
+        if (candidate[boundary] == U'\r' && start < candidate.size() && candidate[start] == U'\n') ++start;
+        auto line = trim_horizontal(first_line(candidate.substr(start)));
         if (line == next) return boundary;
+        boundary = candidate.find_first_of(U"\r\n", start);
     }
-    if (trim_horizontal(candidate) == next) return 0;
     return {};
+}
+
+std::u32string_view before_copied_line(std::u32string_view text, std::string_view suffix) {
+    const auto end = suffix.find_first_of("\r\n");
+    if (end == suffix.npos) return text;
+    const auto start = suffix.find_first_not_of(" \t\r\n", end);
+    if (start == suffix.npos) return text;
+    const auto line = suffix.substr(start);
+    const auto repeated = repeated_next_line(text, scalars(line.substr(0, line.find_first_of("\r\n"))));
+    return text.substr(0, repeated.value_or(text.size()));
 }
 
 struct Alignment {
@@ -45,7 +55,7 @@ struct Alignment {
     std::size_t width;
     std::vector<std::uint16_t> lengths;
     explicit Alignment(Edit const& value) : edit(value), width(value.after.size() + 1) {
-        if (edit.before.size() > 128 || edit.after.size() > 512)
+        if (edit.before.size() > max_proposal_characters)
             throw std::invalid_argument("Completion edit exceeds its bounded window.");
         lengths.resize((edit.before.size() + 1) * width);
         for (auto i = edit.before.size(); i-- > 0;)
@@ -63,74 +73,50 @@ struct Alignment {
         else ++j;
     }
 };
-}
-std::size_t suffix_coverage(std::u32string_view suggestion, std::u32string_view tail) {
-    if (tail.empty() || suggestion.empty()) return 0;
-    if (suggestion.contains(tail)) return tail.size();
-    std::size_t from = 0, covered = 0;
-    for (auto c : tail) {
-        const auto found = suggestion.find(c, from);
-        if (found == suggestion.npos) break;
-        from = found + 1;
-        ++covered;
-    }
-    return covered;
+bool valid_source(std::u32string_view text) {
+    return std::ranges::none_of(text, [](char32_t c) {
+        return c < U' ' && c != U'\r' && c != U'\n' && c != U'\t';
+    });
 }
 
-std::optional<Edit> make_edit(std::u32string_view text, Context const& context, Budget budget) {
-    const auto limit = std::min(budget.proposal_characters, std::size_t{512});
-    if (text.size() > limit) return {};
-    if (text.empty() || text.find_first_not_of(U" \t\r\n") == text.npos) return Edit{};
-    if (!eligible(context)) return {};
-    Edit result;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const auto ch = text[i];
-        if (ch == U'\r') {
-            result.after += U'\n';
-            if (i + 1 < text.size() && text[i + 1] == U'\n') ++i;
-        } else if (ch >= 32 || ch == U'\n' || ch == U'\t') result.after += ch;
-        else return {};
-    }
-    if (auto repeated = repeated_next_line(result.after, scalars(context.suffix)))
-        result.after.resize(*repeated);
+std::u32string_view inserted_source(std::u32string_view text, Context const& context) {
     const auto end = context.prefix.find_last_not_of(" \t");
     const auto trailing = scalars(std::string_view(context.prefix).substr(end == context.prefix.npos ? 0 : end + 1));
-    const auto leading = std::u32string_view(result.after).substr(0, result.after.find_first_not_of(U" \t"));
-    if (leading.starts_with(trailing)) result.after.erase(0, trailing.size());
-    else if (trailing.starts_with(leading)) result.after.erase(0, leading.size());
-    if (result.after.find_first_not_of(U" \t\r\n") == result.after.npos) return Edit{};
-    if (context.at_opening_line_end() && !trim_horizontal(first_line(result.after)).empty()) {
-        if (result.after.size() == limit) return {};
-        result.after.insert(result.after.begin(), U'\n');
+    const auto leading = text.substr(0, text.find_first_not_of(U" \t"));
+    if (leading.starts_with(trailing)) text.remove_prefix(trailing.size());
+    else if (trailing.starts_with(leading)) text.remove_prefix(leading.size());
+    // A literal insertion can repeat nearby source. Remove only an exact
+    // overlap at the splice. The existing suffix stays untouched.
+    const std::u32string_view right = context.line_tail;
+    for (auto overlap = std::min(text.size(), right.size()); overlap; --overlap) {
+        if (!text.ends_with(right.substr(0, overlap))) continue;
+        text.remove_suffix(overlap);
+        break;
     }
-    result.before = context.line_tail.substr(0, suffix_coverage(result.after, context.line_tail));
-    // Exact trailing source remains in place, also preserving the original
-    // caret convention around paired Markdown and TeX markers.
-    while (!result.before.empty() && !result.after.empty() && result.before.back() == result.after.back()) {
-        result.before.pop_back(); result.after.pop_back();
-    }
-    return result;
+    return text.find_first_not_of(U" \t\r\n") == text.npos ? std::u32string_view{} : text;
 }
 
-std::optional<std::size_t> first_boundary(std::u32string_view text, Context const& context, bool multiline) {
+std::u32string_view trim_response(std::u32string_view text) {
+    const auto first = text.find_first_not_of(U" \t\r\n");
+    if (first == text.npos) return {};
+    return text.substr(first, text.find_last_not_of(U" \t\r\n") - first + 1);
+}
+}
+
+std::optional<std::size_t> first_boundary(std::u32string_view text, LineMode mode) {
     const auto content = text.find_first_not_of(U" \t\r\n");
     if (content == text.npos) return {};
-    if (!multiline) {
+    if (mode == LineMode::SingleLine) {
         const auto end = text.find_first_of(U"\r\n", content);
         return end == text.npos ? std::nullopt : std::optional{end};
     }
-    if (!context.structure.closing.empty()) {
-        auto start = content;
-        for (auto end = text.find(U'\n', start); end != text.npos; end = text.find(U'\n', start)) {
-            if (trim_horizontal(text.substr(start, end - start)) == context.structure.closing) return end;
-            start = end + 1;
-        }
-        return {};
-    }
-    for (auto end = text.find(U'\n', content); end != text.npos; end = text.find(U'\n', end + 1)) {
-        auto next = text.find(U'\n', end + 1);
+    for (auto end = text.find_first_of(U"\r\n", content); end != text.npos;) {
+        auto start = end + 1;
+        if (text[end] == U'\r' && start < text.size() && text[start] == U'\n') ++start;
+        const auto next = text.find_first_of(U"\r\n", start);
         if (next == text.npos) break;
-        if (trim_horizontal(text.substr(end + 1, next - end - 1)).empty()) return end;
+        if (trim_horizontal(text.substr(start, next - start)).empty()) return end;
+        end = next;
     }
     return {};
 }
@@ -156,8 +142,42 @@ Edit prefix_edit(Edit const& edit, std::size_t count) {
     while (j < count) alignment.step(i, j);
     return {edit.before.substr(0, i), edit.after.substr(0, count)};
 }
+PreparedCompletion prepare_insertion(std::u32string_view text, const Context& context, LineMode mode, Budget budget) {
+    text = before_copied_line(text, context.suffix);
+    const auto boundary = first_boundary(text, mode);
+    const auto source = inserted_source(text.substr(0, std::min(boundary.value_or(text.size()), max_proposal_characters)), context);
+    if (!valid_source(source)) return {};
+    const auto limit = budget.suggestion_limit();
+    Edit edit{{}, std::u32string(source.substr(0, limit))};
+    const bool has_next = boundary && *boundary <= max_proposal_characters
+        && mode == LineMode::Multiline && source.size() <= limit;
+    return {std::move(edit), has_next ? text.substr(*boundary) : std::u32string_view{}};
+}
+
+PreparedCompletion prepare_completion(std::u32string_view text, const Context& context, LineMode mode, Budget budget,
+    bool response_complete) {
+    constexpr std::u32string_view open = U"<replace>", close = U"</replace>";
+    const auto response = trim_response(text);
+    if (!response.starts_with(open)) return prepare_insertion(text, context, mode, budget);
+    if (!response_complete || context.line_tail.empty()
+        || response.size() < open.size() + close.size() || !response.ends_with(close)) return {};
+
+    auto before = std::u32string_view(context.line_tail);
+    auto after = response.substr(open.size(), response.size() - open.size() - close.size());
+    if (after.contains(close) || !valid_source(after)
+        || (mode == LineMode::SingleLine && first_boundary(after, mode))) return {};
+    // Keep an identical end in place so accepting the edit leaves the
+    // caret just after the changed source.
+    while (!before.empty() && !after.empty() && before.back() == after.back()) {
+        before.remove_suffix(1);
+        after.remove_suffix(1);
+    }
+    if (after.size() > budget.suggestion_limit()) return {};
+    return {Edit{std::u32string(before), std::u32string(after)}};
+}
+
 void Proposal::set(std::uint64_t owner, std::size_t offset, Edit edit) {
-    if (edit.before.size() > 128 || edit.after.size() > 512)
+    if (edit.before.size() > max_proposal_characters || edit.after.size() > max_proposal_characters)
         throw std::invalid_argument("Completion edit exceeds its bounded window.");
     owner_ = owner; offset_ = offset; edit_ = std::move(edit); ++generation_;
 }

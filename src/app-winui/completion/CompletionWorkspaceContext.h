@@ -1,19 +1,25 @@
 #pragma once
-#include "workspace/WorkspaceDocuments.h"
+
+import std;
+import folia.ai.completion;
 
 namespace winrt::Folia {
+class WorkspaceDocuments;
+
 class CompletionWorkspaceContext {
 public:
-    void Append(folia::completion::Context&, WorkspaceDocuments const&, std::filesystem::path const& root);
+    using Lookup = std::function<void(folia::completion::Context&, std::stop_token)>;
+    explicit CompletionWorkspaceContext(std::size_t characterLimit = folia::completion::default_reference_document_characters)
+        : characterLimit_(characterLimit) {}
+    // Capture editor-owned source on the UI thread, then use the returned lookup on the completion worker.
+    Lookup Capture(WorkspaceDocuments const&, std::filesystem::path const& root);
 private:
-    struct Excerpt {
-        std::string text;
-        std::vector<std::wstring> words;
-    };
-    struct IndexedDocument {
+    struct SourceSnapshot;
+    struct CachedDocument {
         std::uint64_t revision{};
-        std::vector<Excerpt> excerpts;
+        std::shared_ptr<SourceSnapshot> source;
     };
-    std::unordered_map<std::uint64_t, IndexedDocument> documents_;
+    std::size_t characterLimit_;
+    std::unordered_map<std::uint64_t, CachedDocument> documents_;
 };
 }

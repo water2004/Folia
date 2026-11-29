@@ -3,8 +3,8 @@
 #include "support/folia_test.hpp"
 #include "completion/InlineCompletionController.h"
 #include "completion/CompletionWorkspaceContext.h"
+#include "workspace/WorkspaceDocuments.h"
 #include "editor/rendering/layout/EditorContentPreparation.h"
-import folia.app.completion_syntax;
 import folia.markdown.instrumentation;
 import folia.markdown.block_source;
 import folia.markdown.utf;
@@ -28,13 +28,15 @@ struct Fixture {
     std::string error;
     std::vector<CompletionState> states;
     ~Fixture() { controller.reset(); }
-    Fixture(std::u32string proposal = U" hello world", bool source = false, CompletionService::Transport transport = {}) {
+    Fixture(std::u32string proposal = U" hello world", bool source = false, CompletionService::Transport transport = {},
+        std::uint32_t suggestionCharacters = folia::completion::max_proposal_characters) {
         session.SetText(L"abc");
         if (source) session.EnterSourceMode();
         auto owner = session.RenderModel().blocks.front().source_span.container_id;
         session.SetSelection(folia::TextSelection::caret({owner, 3}));
-        controller = std::make_shared<InlineCompletionController>(session,
-            CompletionConfig{true, "https://fixture.invalid/v1", "fixture", 0},
+        CompletionConfig config{true, "https://fixture.invalid/v1", "fixture"};
+        config.suggestionCharacters = suggestionCharacters;
+        controller = std::make_shared<InlineCompletionController>(session, std::move(config),
             winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread(),
             [this](auto const& command) { return Execute(command); }, [] {},
             [this](CompletionState state, auto const& value) { states.push_back(state); if (state == CompletionState::Failed) error = value; },
@@ -56,66 +58,102 @@ struct Fixture {
     bool Wait() { return Pump([&] { return controller->Active() || !error.empty(); }); }
 };
 suite inline_completion_tests = [] {
-    "completion splits formula replies using existing TeX tokens and Markdown fences"_test = [] {
+    "completion limits visible Unicode without consuming existing suffix or skipping to a later unit"_test = [] {
         using namespace folia::completion;
-        Context math{.structure = {.block = Block::Math, .closing = U"\\]", .closing_present = true}};
-        for (auto reply : {U"根据 \u03b1 的定义，写出 \\(x\\) 的值\n\\[\nx^2\n\\]", U"```latex\nx^2\n```", U"\\]"})
-            expect(SplitCompletion(reply, math, true).first.empty());
+        const auto context = capture(U"abc)", 3);
+        const auto suffix = prepare_completion(U"🙂界)\n\nlater paragraph", context, LineMode::Multiline, make_budget(7000, 1));
+        expect(fatal(suffix.edit.has_value()));
+        expect(suffix.edit->after == U"🙂" && suffix.edit->before.empty());
+        expect(suffix.remaining.empty());
 
-        auto parsed = SplitCompletion(U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2\r\n\\]\r\n普通正文", math, true);
-        expect(parsed.first == U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2");
-        expect(parsed.boundary && parsed.remaining.empty());
-
-        math.syntax_prefix = U"x^2\\text{";
-        auto text = SplitCompletion(U"其中 $x>0$}\n\\]", math, true);
-        expect(text.first == U"其中 $x>0$}");
-        math.syntax_prefix = U"x^2+\\";
-        expect(SplitCompletion(U"[\nx^2\n\\]", math, true).first.empty());
-
-        math.syntax_prefix.clear();
-        math.structure.closing_present = false;
-        math.structure.opening_line = true;
-        const auto completed = SplitCompletion(U"\nx^2\n\\]\n\nThe next paragraph.", math, true);
-        expect(completed.first == U"\nx^2\n\\]" && completed.remaining == U"\n\nThe next paragraph.");
+        for (bool stream : {false, true}) {
+            const auto text = std::u32string(80, U'界') + U"\n\nnext unit\n";
+            Fixture fixture({}, false, [=](auto const&, auto const&, auto, auto const& observe) {
+                if (stream) observe(text);
+                return CompletionResult{text};
+            }, 64);
+            fixture.Type(U"x");
+            expect(fatal(fixture.Wait() && fixture.controller->Active()));
+            expect(fatal(fixture.controller->Accept(false)));
+            expect(!fixture.controller->Active());
+            expect(fixture.session.TextUtf8() == folia::cps_to_utf8(U"abcx" + std::u32string(64, U'界')));
+            fixture.controller->Cancel();
+        }
     };
-    "completion keeps both editor views inside an existing display formula"_test = [] {
+    "completion leaves an existing display formula closer in place in both views"_test = [] {
         for (bool sourceMode : {false, true}) {
-            for (bool useful : {false, true}) {
-                Fixture f(useful ? U"x^2+1\n\\]\n\nUnrequested prose."
-                    : U"接下来计算 \\(x\\) 的平方，得到\n\\[\nx^2+1\n\\]");
-                f.session.SetText(L"Consider the expression.\n\n\\[\n\n\\]\n\nKeep this paragraph.");
-                if (sourceMode) expect(fatal(f.session.EnterSourceMode()));
-                auto const& blocks = f.session.RenderModel().blocks;
-                auto opening = std::ranges::find_if(blocks, [&](auto const& block) {
-                    auto text = f.session.EditableSource(block.source_span.container_id);
-                    return text && text->starts_with(U"\\[");
-                });
-                expect(fatal(opening != blocks.end()));
-                const auto caret = sourceMode
-                    ? folia::TextPosition{std::next(opening)->source_span.container_id, 0}
-                    : folia::TextPosition{opening->source_span.container_id, 3};
-                f.session.SetSelection(folia::TextSelection::caret(caret));
-                f.controller->Cancel();
+            Fixture f(U"x^2+1\n\\]\n\nUnrequested prose.");
+            f.session.SetText(L"Consider the expression.\n\n\\[\n\n\\]\n\nKeep this paragraph.");
+            if (sourceMode) expect(fatal(f.session.EnterSourceMode()));
+            const auto& blocks = f.session.RenderModel().blocks;
+            const auto opening = std::ranges::find_if(blocks, [&](auto const& block) {
+                auto text = f.session.EditableSource(block.source_span.container_id);
+                return text && text->starts_with(U"\\[");
+            });
+            expect(fatal(opening != blocks.end()));
+            const auto caret = sourceMode
+                ? folia::TextPosition{std::next(opening)->source_span.container_id, 0}
+                : folia::TextPosition{opening->source_span.container_id, 3};
+            f.session.SetSelection(folia::TextSelection::caret(caret));
+            f.controller->Cancel();
 
-                f.Type(U" ");
-                const auto before = f.session.TextUtf8();
-                const auto context = f.session.CaptureCompletionContext();
-                expect(fatal(context.has_value()));
-                expect(context->structure.block == folia::completion::Block::Math);
-                expect(context->structure.empty_body && context->structure.closing_present);
-                expect(context->structure.closing == U"\\]");
-                expect(context->prefix.ends_with("\\[\n ") && context->suffix.starts_with("\\]"));
-                expect(Pump([&] { return !f.states.empty() && f.states.back() ==
-                    (useful ? CompletionState::Ready : CompletionState::Empty); }));
-                if (useful) {
-                    expect(fatal(f.controller->Accept(false)));
-                    expect(!f.controller->Active());
-                    expect(f.session.TextUtf8().find("\\[\n x^2+1\n\\]\n\nKeep this paragraph.") != std::string::npos);
-                    f.controller->Cancel();
-                    expect(f.Execute({.kind = folia::CommandKind::Undo}));
-                }
-                expect(!f.controller->Active() && f.session.TextUtf8() == before);
-            }
+            f.Type(U" ");
+            const auto before = f.session.TextUtf8();
+            const auto context = f.session.CaptureCompletionContext();
+            expect(fatal(context.has_value()));
+            expect(context->structure.block == folia::completion::Block::Math);
+            expect(context->prefix.ends_with("\\[\n ") && context->suffix.starts_with("\n\\]"));
+            expect(fatal(f.Wait() && f.controller->Active()));
+            auto frame = f.session.RenderFrame();
+            f.controller->Decorate(frame);
+            expect(fatal(frame.completion.has_value()));
+            expect(frame.completion->text == U"x^2+1");
+            expect(fatal(f.controller->Accept(false)));
+            expect(!f.controller->Active()) << "continuation after the copied closer was discarded";
+            expect(f.session.TextUtf8().find("\\[\n x^2+1\n\\]\n\nKeep this paragraph.") != std::string::npos);
+            f.controller->Cancel();
+            expect(f.Execute({.kind = folia::CommandKind::Undo}));
+            expect(f.session.TextUtf8() == before);
+        }
+    };
+    "completion acceptance continues a typed display fence and keeps following prose outside math"_test = [] {
+        struct Container { std::u32string_view prefix, continuation; };
+        for (auto const& [prefix, continuation] : {Container{}, Container{U"> ", U"> "}, Container{U"- ", U"  "}}) {
+            const auto body = U"\n" + std::u32string{continuation} + U"q_{00}=1\n" + std::u32string{continuation} + U"$$";
+            const auto reply = body + U"\n\nFollowing paragraph.";
+            Fixture fixture(reply);
+            fixture.session.SetText(winrt::to_hstring(folia::cps_to_utf8(std::u32string{prefix} + U"seed")));
+            const auto owner = fixture.session.Selection().active.container_id;
+            fixture.session.SetSelection({{owner, 0}, {owner, 4}});
+            fixture.Type(U"$$");
+            expect(fatal(fixture.Wait() && fixture.controller->Active()));
+            const auto before = fixture.session.TextUtf8();
+            const auto selection = fixture.session.Selection();
+            folia::reset_core_operation_counters();
+            expect(fatal(fixture.controller->Accept(false)));
+            expect(fatal(fixture.controller->Active()));
+            expect(fatal(fixture.controller->Accept(false)));
+            fixture.controller->Cancel();
+
+            const auto counts = folia::read_core_operation_counters();
+            expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
+            const auto saved = fixture.session.TextUtf8();
+            expect(saved == before + folia::cps_to_utf8(reply)) << saved;
+            const auto selected = fixture.session.Selection();
+            const auto text = fixture.session.EditableSource(selected.active.container_id);
+            expect(text && *text == U"Following paragraph.");
+            EditorSession reloaded;
+            reloaded.SetText(winrt::to_hstring(saved));
+            auto const& blocks = fixture.session.RenderModel().blocks;
+            auto const& savedBlocks = reloaded.RenderModel().blocks;
+            expect(fatal(savedBlocks.size() == blocks.size()));
+            for (std::size_t i = 0; i < blocks.size(); ++i) expect(savedBlocks[i].kind == blocks[i].kind);
+            expect(fixture.Execute({.kind = folia::CommandKind::Undo}));
+            expect(fixture.Execute({.kind = folia::CommandKind::Undo}));
+            expect(fixture.session.TextUtf8() == before && fixture.session.Selection() == selection);
+            expect(fixture.Execute({.kind = folia::CommandKind::Redo}));
+            expect(fixture.Execute({.kind = folia::CommandKind::Redo}));
+            expect(fixture.session.TextUtf8() == saved && fixture.session.Selection() == selected);
         }
     };
     "completion uses the inline formula slot inside a heading"_test = [] {
@@ -130,38 +168,8 @@ suite inline_completion_tests = [] {
             auto context = session.CaptureCompletionContext();
             expect(fatal(context.has_value()));
             expect(context->structure.block == folia::completion::Block::Math);
-            expect(context->structure.inline_only && context->structure.closing_present);
+            expect(context->prefix == "# The value of $x" && context->suffix == "$");
             expect(context->line_tail == U"$");
-        }
-    };
-    "completion acceptance continues a typed display fence and keeps following prose outside math"_test = [] {
-        for (auto prefix : {L"", L"> ", L"- "}) {
-            Fixture f(U"\n\\widehat{Q}_{zz}=\n\\begin{pmatrix}\nq_{11}&0\\\\\n0&q_{00}\n\\end{pmatrix}\n$$\n\nFollowing paragraph.");
-            f.session.SetText(winrt::hstring{std::wstring{prefix} + L"seed"});
-            auto owner = f.session.Selection().active.container_id;
-            f.session.SetSelection({{owner, 0}, {owner, 4}});
-            f.Type(U"$$"); expect(f.Wait());
-            auto before = f.session.TextUtf8(); auto selection = f.session.Selection();
-            folia::reset_core_operation_counters();
-            expect(f.controller->Accept(false));
-            expect(f.controller->Active());
-            expect(f.controller->Accept(false)); f.controller->Cancel();
-            auto counts = folia::read_core_operation_counters();
-            expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
-            auto saved = f.session.TextUtf8();
-            auto model = f.session.RenderModel();
-            auto selected = f.session.Selection();
-            expect(*f.session.EditableSource(selected.active.container_id) == U"Following paragraph.");
-            EditorSession reloaded; reloaded.SetText(winrt::to_hstring(saved));
-            expect(reloaded.RenderModel().blocks.size() == model.blocks.size());
-            for (std::size_t i = 0; i < model.blocks.size(); ++i)
-                expect(reloaded.RenderModel().blocks[i].kind == model.blocks[i].kind);
-            expect(f.Execute({.kind = folia::CommandKind::Undo}));
-            expect(f.Execute({.kind = folia::CommandKind::Undo}));
-            expect(f.session.TextUtf8() == before && f.session.Selection() == selection);
-            expect(f.Execute({.kind = folia::CommandKind::Redo}));
-            expect(f.Execute({.kind = folia::CommandKind::Redo}));
-            expect(f.session.TextUtf8() == saved && f.session.Selection() == selected);
         }
     };
     "completion context preserves nearby source beyond three neighbors and exact source-mode line breaks"_test = [] {
@@ -197,21 +205,49 @@ suite inline_completion_tests = [] {
         add(root / L"unloaded.md", L"矩阵", false);
         add(root.parent_path() / L"outside.md", L"矩阵");
         CompletionWorkspaceContext index;
-        auto references = [&](std::string_view prefix) {
+        auto references = [&](CompletionWorkspaceContext& search, std::string_view prefix) {
             folia::completion::Context context{std::string(prefix)};
-            index.Append(context, workspace, root);
+            if (auto lookup = search.Capture(workspace, root)) lookup(context, {});
             return context.references;
         };
-        auto matches = references("矩阵");
+        auto matches = references(index, "矩阵");
         expect(fatal(matches.size() == 1_u));
         expect(matches.front().label == "From notes/matrix.md");
         expect(matches.front().kind == folia::completion::ReferenceKind::Similar);
         matching->editor->session.SetText(L"Updated terminology");
-        expect(references("矩阵").empty());
-        auto linked = references("[example](notes/matrix.md)");
+        expect(references(index, "矩阵").empty());
+        auto linked = references(index, "[example](notes/matrix.md)");
         expect(fatal(linked.size() == 1_u));
         expect(linked.front().kind == folia::completion::ReferenceKind::Related);
         expect(linked.front().source == "Updated terminology");
+
+        std::wstring lines;
+        for (int i = 0; i < 160; ++i) lines += L"unrelated background\r\n";
+        lines += L"spectral\r\neigenvectors";
+        add(root / L"deep.md", lines.c_str())->editor->session.EnterSourceMode();
+        auto huge = L"spectral eigenvectors " + std::wstring(10'000, L'x');
+        add(root / L"large.md", huge.c_str());
+        add(root / L"large-source.md", huge.c_str())->editor->session.EnterSourceMode();
+        folia::reset_core_operation_counters();
+        auto deep = references(index, "spectral eigenvectors");
+        expect(fatal(deep.size() == 1_u));
+        expect(deep.front().label == "From deep.md");
+        expect(deep.front().source.ends_with("eigenvectors") && deep.front().source.contains("spectral"));
+        expect(std::ranges::count(deep.front().source, '\n') == 59_u);
+        auto counts = folia::read_core_operation_counters();
+        expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
+
+        std::string unrelated = "spectral eigenvectors";
+        for (int i = 0; i < 60; ++i) unrelated += "\r\nthe pencil";
+        expect(references(index, unrelated).empty());
+        expect(references(index, "the and if we").empty());
+
+        CompletionWorkspaceContext smaller(1'000), larger(25'000);
+        expect(references(smaller, "spectral eigenvectors").empty());
+        auto expanded = references(larger, "spectral eigenvectors");
+        expect(expanded.size() == 3_u);
+        expect(std::ranges::any_of(expanded, [](auto const& match) { return match.label == "From large.md"; }));
+        expect(std::ranges::any_of(expanded, [](auto const& match) { return match.label == "From large-source.md"; }));
     };
     "literal completion replies preserve leading newlines and source suffixes through undo"_test = [] {
         for (bool sourceMode : {false, true}) {
@@ -283,24 +319,27 @@ suite inline_completion_tests = [] {
             expect(f.Execute({.kind = folia::CommandKind::Undo}));
             expect(f.session.TextUtf8() == original);
         }
-        Fixture f(U"a}{b}"); f.session.SetText(L"$\\frac{}{}$");
+        Fixture f(U"<replace>a}{b}$</replace>"); f.session.SetText(L"$\\frac{}{}$");
         auto owner = f.session.Selection().active.container_id;
         f.session.SetSelection(folia::TextSelection::caret({owner, 7})); f.controller->Cancel();
         f.Type(U"x"); expect(f.Wait());
         expect(f.controller->Accept(true)); expect(f.controller->Active());
         expect(f.controller->Accept(false)); f.controller->Cancel();
-        expect(f.session.TextUtf8().find("\\frac{xa}{b}") != std::string::npos);
+        expect(f.session.TextUtf8() == "$\\frac{xa}{b}$");
     };
     "source mode completion coverage keeps the original caret in history"_test = [] {
-        for (auto response : {U"new", U"new);"}) {
-            Fixture f(response, true);
+        struct Case { const char32_t* reply; const char* accepted; };
+        for (const auto& entry : {Case{U"new", "abc xnew);\r\nrest"}, Case{U"new);", "abc xnew);\r\nrest"},
+             Case{U"<replace>new) amended;</replace>", "abc xnew) amended;\r\nrest"},
+             Case{U"<replace></replace>", "abc x\r\nrest"}}) {
+            Fixture f(entry.reply, true);
             f.session.SetText(L"abc );\r\nrest"); f.session.EnterSourceMode();
             auto owner = f.session.Selection().active.container_id;
             f.session.SetSelection(folia::TextSelection::caret({owner, 4})); f.controller->Cancel();
             f.Type(U"x"); expect(f.Wait());
             auto original = f.session.TextUtf8(); auto before = f.session.Selection();
             expect(f.controller->Accept(false)); f.controller->Cancel();
-            auto accepted = f.session.TextUtf8(); expect(accepted == "abc xnew);\r\nrest");
+            auto accepted = f.session.TextUtf8(); expect(accepted == entry.accepted);
             expect(f.Execute({.kind = folia::CommandKind::Undo}));
             expect(f.session.TextUtf8() == original); expect(f.session.Selection() == before);
             expect(f.Execute({.kind = folia::CommandKind::Redo})); expect(f.session.TextUtf8() == accepted);
@@ -393,28 +432,41 @@ suite inline_completion_tests = [] {
     "completion worker replaces obsolete requests without delivering cancelled results"_test = [] {
         struct Shared {
             std::atomic<int> started = 0, active = 0, maximum = 0;
+            std::atomic<int> oldDeliveries = 0, newDeliveries = 0, oldTransports = 0;
             std::mutex mutex; std::condition_variable_any wake;
         };
-        auto shared = std::make_shared<Shared>();
-        CompletionService service([shared](auto const& config, auto const&, std::stop_token stop, auto const&) {
-            auto active = ++shared->active;
-            shared->maximum.store((std::max)(shared->maximum.load(), active));
-            ++shared->started;
-            if (config.model == "old") {
+        for (bool cancelInPreparation : {false, true}) {
+            auto shared = std::make_shared<Shared>();
+            auto waitForCancellation = [shared](std::stop_token stop) {
+                ++shared->started;
                 std::unique_lock lock(shared->mutex);
                 shared->wake.wait(lock, stop, [] { return false; });
-            }
-            --shared->active; return CompletionResult{config.model == "old" ? U"obsolete" : U"current"};
-        });
-        std::atomic<int> oldDeliveries = 0, newDeliveries = 0;
-        auto prompt = completion_tests::MakePrompt({});
-        service.Submit({true, {}, "old", 0}, prompt, [&](auto) { ++oldDeliveries; });
-        expect(Pump([&] { return shared->started.load() == 1; }));
-        service.Submit({true, {}, "new", 0}, prompt, [&](auto result) {
-            if (result.text == U"current") ++newDeliveries;
-        });
-        expect(Pump([&] { return newDeliveries.load() == 1; }));
-        expect(oldDeliveries.load() == 0_i); expect(shared->maximum.load() == 1_i);
+            };
+            CompletionService service([shared, waitForCancellation](auto const& config, auto const&, std::stop_token stop, auto const&) {
+                auto active = ++shared->active;
+                shared->maximum.store((std::max)(shared->maximum.load(), active));
+                if (config.model == "old") {
+                    ++shared->oldTransports;
+                    waitForCancellation(stop);
+                }
+                --shared->active;
+                return CompletionResult{config.model == "old" ? U"obsolete" : U"current"};
+            });
+            auto prepare = [cancelInPreparation, waitForCancellation, prompt = completion_tests::MakePrompt({})]
+                (CompletionConfig const& config, std::stop_token stop) {
+                    if (config.model == "old" && cancelInPreparation) waitForCancellation(stop);
+                    return prompt;
+                };
+            service.Submit({true, {}, "old"}, prepare, [shared](auto) { ++shared->oldDeliveries; });
+            expect(Pump([&] { return shared->started.load() == 1; }));
+            service.Submit({true, {}, "new"}, prepare, [shared](auto result) {
+                if (result.text == U"current") ++shared->newDeliveries;
+            });
+            expect(Pump([&] { return shared->newDeliveries.load() == 1; }));
+            expect(shared->oldDeliveries.load() == 0_i);
+            expect(shared->maximum.load() == 1_i);
+            expect(shared->oldTransports.load() == (cancelInPreparation ? 0 : 1));
+        }
     };
     "inline completion debounces typing and partially accepts through ordinary undo transactions"_test = [] {
         Fixture f;
@@ -438,6 +490,41 @@ suite inline_completion_tests = [] {
         expect(f.Execute({.kind = folia::CommandKind::Redo}));
         auto counts = folia::read_core_operation_counters();
         expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
+    };
+    "inline completion can revise the rest of an edited line in both views"_test = [] {
+        for (bool sourceMode : {false, true}) {
+            std::atomic<bool> framed = false;
+            Fixture f({}, false, [&](auto const&, auto const& prompt, auto, auto const&) {
+                if (prompt.cursor_context.contains("<editable>LIGHT JACKET.</editable>\n\nKeep this paragraph."))
+                    framed = true;
+                return CompletionResult{U"<replace>winter coat.</replace>"};
+            });
+            f.session.SetText(L"Pack a LIGHT JACKET.\n\nKeep this paragraph.");
+            if (sourceMode) expect(fatal(f.session.EnterSourceMode()));
+            auto owner = f.session.RenderModel().blocks.front().source_span.container_id;
+            f.session.SetSelection(folia::TextSelection::caret({owner, 7}));
+            f.controller->Cancel();
+
+            f.Type(U"heavier ");
+            expect(!Pump([&] { return f.requests.load() > 0; }, std::chrono::milliseconds(350)));
+            expect(fatal(f.Wait() && f.controller->Active()));
+            expect(framed.load() && f.requests.load() == 1_i);
+            auto frame = f.session.RenderFrame();
+            f.controller->Decorate(frame);
+            expect(fatal(frame.completion.has_value()));
+            expect(frame.completion->before == U"LIGHT JACKET" && frame.completion->text == U"winter coat");
+            const auto before = f.session.TextUtf8();
+            const auto selection = f.session.Selection();
+            expect(fatal(f.controller->Accept(false)));
+            expect(f.session.TextUtf8() == "Pack a heavier winter coat.\n\nKeep this paragraph.");
+            if (!sourceMode) {
+                expect(!Pump([&] { return f.requests.load() > 1; }, std::chrono::milliseconds(700)));
+                expect(Pump([&] { return f.requests.load() == 2; }));
+            }
+            f.controller->Cancel();
+            expect(f.Execute({.kind = folia::CommandKind::Undo}));
+            expect(f.session.TextUtf8() == before && f.session.Selection() == selection);
+        }
     };
     "inline completion typed prefix reuses proposal and focus loss retires it"_test = [] {
         Fixture f; f.Type(U"x"); expect(f.Wait());
@@ -477,9 +564,12 @@ suite inline_completion_tests = [] {
         auto owner = f.session.RenderModel().blocks.front().source_span.container_id;
         f.session.SetSelection(folia::TextSelection::caret({owner, 2})); f.controller->Cancel();
         f.Type(U"`"); expect(f.Wait());
+        const auto context = f.session.CaptureCompletionContext();
+        expect(context && folia::completion::select_line_mode(*context) == folia::completion::LineMode::Multiline)
+            << "the fenced body requests multiline";
         auto original = f.session.TextUtf8(); auto selection = f.session.Selection();
         expect(f.controller->Accept(false)); f.controller->Cancel();
-        expect(f.session.TextUtf8().find("one\nsecond") != std::string::npos);
+        expect(f.session.TextUtf8().find("one\nsecond") != std::string::npos) << f.session.TextUtf8();
         expect(f.Execute({.kind = folia::CommandKind::Undo}));
         expect(f.session.TextUtf8() == original); expect(f.session.Selection() == selection);
     };
@@ -529,13 +619,164 @@ suite inline_completion_tests = [] {
         expect(ghost != display.ranges.end());
         if (ghost != display.ranges.end()) expect(!ghost->style.bold);
     };
-    "completion capture uses block views and never serializes the document"_test = [] {
+    "completion projects real Markdown through nested quotes lists tasks tables and fences"_test = [] {
+        struct Case {
+            wchar_t const* markdown;
+            std::u32string_view active;
+            std::string_view prefix;
+            std::string_view following;
+        };
+        for (auto const& example : {
+            Case{L"# 测试结果", U"测试结果", "# 测试结果", ""},
+            Case{L"> 7) first\r\n> 8) next\r\n>    + [x] **leaf**\r\n> 9) tail",
+                U"**leaf**", "> 7) first\r\n> 8) next\r\n>    + [x] **leaf**", "\r\n> 9) tail"},
+            Case{L"> [!NOTE]\n> > 4. item\n> > 5. other",
+                U"item", "> [!NOTE]\n> > 4. item", "\n> > 5. other"},
+            Case{L"> | Key | Notes |\n> | --- | --- |\n> | Name | value |\n> | Next | other |",
+                U"value", "> | Key | Notes |\n> | --- | --- |\n> | Name | value", " |\n> | Next | other |"},
+            Case{L"> - ~~~python\n>   pass\n>   ~~~\n> - Tail",
+                U"~~~python", "> - ~~~python\n>   pass", "\n>   ~~~\n> - Tail"},
+        }) {
+            EditorSession session; session.SetText(example.markdown);
+            auto const& owners = session.RenderModel().editable_order;
+            const auto owner = std::ranges::find_if(owners, [&](auto id) {
+                auto source = session.EditableSource(id);
+                return source && source->starts_with(example.active);
+            });
+            expect(fatal(owner != owners.end())) << example.prefix;
+            const auto source = *session.EditableSource(*owner);
+            const auto offset = source.starts_with(U"~~~python") ? source.find(U"pass") + 4 : example.active.size();
+            session.SetSelection(folia::TextSelection::caret({*owner, offset}));
+            folia::reset_core_operation_counters();
+            const auto context = session.CaptureCompletionContext();
+            expect(fatal(context.has_value())) << example.prefix;
+            const auto counts = folia::read_core_operation_counters();
+            expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
+            expect(context->prefix == example.prefix) << context->prefix;
+            expect(context->suffix == example.following) << context->suffix;
+            const auto prompt = completion_tests::MakePrompt(*context);
+            const auto settings = LoadCompletionPromptSettings();
+            const auto line = example.following.substr(0, example.following.find_first_of("\r\n"));
+            const auto suffix = line.empty() ? std::string(example.following)
+                : "<editable>" + std::string(line) + "</editable>" + std::string(example.following.substr(line.size()));
+            expect((prompt.stable_context + prompt.cursor_context).starts_with(
+                settings.document_prefix + std::string(example.prefix) + settings.suffix_label
+                    + suffix + "\n\nLine mode: "));
+            expect(fatal(session.EnterSourceMode()));
+            const auto sameCaret = session.CaptureCompletionContext();
+            expect(fatal(sameCaret.has_value()));
+            const auto sourcePrompt = completion_tests::MakePrompt(*sameCaret);
+            expect(sourcePrompt.stable_context == prompt.stable_context && sourcePrompt.cursor_context == prompt.cursor_context);
+        }
+    };
+    "completion previews and commits physical nested source including CRLF in either view"_test = [] {
+        for (bool sourceMode : {false, true}) {
+            std::atomic<bool> sameRequest = false;
+            Fixture f({}, false, [&](auto const&, auto const& prompt, auto, auto const&) {
+                const auto request = prompt.stable_context + prompt.cursor_context;
+                sameRequest.store(request.contains("> > 7) ~~~python\r\n> >     ")
+                    && request.ends_with("\r\n> >    ~~~\r\n> > 8) next\n\nLine mode: multiline"));
+                return CompletionResult{U"value = 1\r\n> >    print(value)"};
+            });
+            f.session.SetText(L"> > 7) ~~~python\r\n> >    \r\n> >    ~~~\r\n> > 8) next");
+            auto const& owners = f.session.RenderModel().editable_order;
+            auto code = std::ranges::find_if(owners, [&](auto id) {
+                auto source = f.session.EditableSource(id);
+                return source && source->starts_with(U"~~~python");
+            });
+            expect(fatal(code != owners.end()));
+            const auto offset = f.session.EditableSource(*code)->find(U'\n') + 1;
+            f.session.SetSelection(folia::TextSelection::caret({*code, offset}));
+            if (sourceMode) expect(fatal(f.session.EnterSourceMode()));
+            f.controller->Cancel();
+            f.Type(U" ");
+            expect(fatal(f.Wait() && f.controller->Active()));
+            expect(sameRequest.load());
+            auto frame = f.session.RenderFrame();
+            f.controller->Decorate(frame);
+            expect(fatal(frame.completion.has_value()));
+            expect(frame.completion->text == U"value = 1\r\n> >    print(value)");
+            const auto before = f.session.TextUtf8();
+            const auto selection = f.session.Selection();
+            folia::reset_core_operation_counters();
+            expect(fatal(f.controller->Accept(false)));
+            auto newFrame = f.session.RenderFrame();
+            f.controller->Decorate(newFrame);
+            expect(!newFrame.completion);
+            auto counts = folia::read_core_operation_counters();
+            expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
+            const auto saved = f.session.TextUtf8();
+            expect(saved == "> > 7) ~~~python\r\n> >     value = 1\r\n> >    print(value)\r\n> >    ~~~\r\n> > 8) next") << saved;
+            f.controller->Cancel();
+            expect(f.Execute({.kind = folia::CommandKind::Undo}));
+            expect(f.session.TextUtf8() == before && f.session.Selection() == selection);
+            expect(f.Execute({.kind = folia::CommandKind::Redo}));
+            expect(f.session.TextUtf8() == saved);
+        }
+    };
+    "completion clips a table reply before the next cell and preserves literal escaped pipes"_test = [] {
+        Fixture f(U" extra\\|literal| outside");
+        f.session.SetText(L"> | First | Second |\n> | --- | --- |\n> | cell | keep |");
+        const auto& owners = f.session.RenderModel().editable_order;
+        auto cell = std::ranges::find_if(owners, [&](auto id) { return f.session.EditableSource(id) == U"cell"; });
+        expect(fatal(cell != owners.end()));
+        f.session.SetSelection(folia::TextSelection::caret({*cell, 4}));
+        f.controller->Cancel();
+        f.Type(U"s");
+        const auto context = f.session.CaptureCompletionContext();
+        expect(fatal(context.has_value()));
+        expect(context->suffix == " | keep |");
+        expect(fatal(f.Wait() && f.controller->Active()));
+        auto frame = f.session.RenderFrame();
+        f.controller->Decorate(frame);
+        expect(fatal(frame.completion.has_value()));
+        expect(frame.completion->text == U" extra\\|literal");
+        const auto before = f.session.TextUtf8();
+        expect(fatal(f.controller->Accept(false)));
+        f.controller->Cancel();
+        auto saved = f.session.TextUtf8();
+        expect(saved.ends_with("> | cells extra\\|literal | keep |")) << saved;
+        EditorSession reloaded;
+        reloaded.SetText(winrt::to_hstring(saved));
+        expect(reloaded.RenderModel().editable_order.size() == f.session.RenderModel().editable_order.size());
+        expect(f.Execute({.kind = folia::CommandKind::Undo}));
+        expect(f.session.TextUtf8() == before);
+    };
+    "completion ignores a copied downstream fence and keeps an inline splice at its displayed position"_test = [] {
+        Fixture repeated(U"```python\nimport matplotlib");
+        repeated.session.SetText(L"Script\n\n```python\nimport matplotlib\n```");
+        auto owner = repeated.session.Selection().active.container_id;
+        repeated.session.SetSelection(folia::TextSelection::caret({owner, 6}));
+        repeated.controller->Cancel();
+        repeated.Type(U":");
+        expect(Pump([&] { return !repeated.states.empty() && repeated.states.back() == CompletionState::Empty; }));
+        expect(!repeated.controller->Accept(false));
+        expect(repeated.session.TextUtf8() == "Script:\n\n```python\nimport matplotlib\n```");
+
+        Fixture inlineFence(U"```python");
+        inlineFence.Type(U"x");
+        expect(fatal(inlineFence.Wait()));
+        auto frame = inlineFence.session.RenderFrame();
+        inlineFence.controller->Decorate(frame);
+        expect(fatal(frame.completion.has_value()));
+        auto original = inlineFence.session.TextUtf8();
+        auto preview = folia::cps_to_utf8(frame.completion->text);
+        expect(inlineFence.controller->Accept(false));
+        auto accepted = inlineFence.session.RenderFrame();
+        inlineFence.controller->Decorate(accepted);
+        expect(!accepted.completion);
+        expect(inlineFence.session.TextUtf8() == original + preview);
+        expect(inlineFence.session.RenderModel().blocks.size() == 1_u);
+        expect(inlineFence.Execute({.kind = folia::CommandKind::Undo}));
+        expect(inlineFence.session.TextUtf8() == original);
+    };
+    "completion captures bounded Markdown without a full document serialization"_test = [] {
         EditorSession session; session.SetText(L"first\n\n> nested **value**\n");
         folia::reset_core_operation_counters();
         auto context = session.CaptureCompletionContext();
         auto counts = folia::read_core_operation_counters();
         expect(context.has_value());
-        if (context) expect(context->suffix.find("nested") != std::string::npos);
+        if (context) expect(context->suffix == "first\n\n> nested **value**\n") << context->suffix;
         expect(counts.full_document_parses == 0_u && counts.full_document_serializations == 0_u);
         auto position = session.Selection().active, anchor = position;
         anchor.source_offset = 3; session.SetSelection(anchor, position);
@@ -551,7 +792,7 @@ suite inline_completion_tests = [] {
         auto firstOwner = source.RenderModel().blocks.front().source_span.container_id;
         source.SetSelection(folia::TextSelection::caret({firstOwner, 2}));
         auto following = source.CaptureCompletionContext(); expect(following.has_value());
-        if (following) expect(following->suffix == "second\nthird");
+        if (following) expect(following->suffix == "rst\nsecond\nthird");
     };
 };
 }

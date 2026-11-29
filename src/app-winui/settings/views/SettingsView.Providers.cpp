@@ -5,7 +5,7 @@
 #include "settings/views/SettingsView.h"
 #include "settings/views/ProviderConnectionPicker.h"
 #include "workspace/WorkspaceIcons.h"
-#include "windows/completion/CompletionHttpTransport.h"
+#include "windows/ai/ModelHttpClient.h"
 #include "settings/views/ProviderIdentity.h"
 #include <shobjidl.h>
 #include <winrt/Windows.Storage.Pickers.h>
@@ -15,7 +15,7 @@ namespace winrt::Folia {
         using namespace ui;
         using namespace models;
         using namespace settings_ui;
-        namespace transport = folia::platform::completion;
+        namespace transport = folia::platform::models;
         void AddActionIcon(Button const& button, wchar_t const* label, WorkspaceIcon icon, bool accent = false) {
             auto row = ButtonRow();
             auto glyph = MakeWorkspaceIcon(icon, accent ? L"TextOnAccentFillColorPrimaryBrush" : L"TextFillColorPrimaryBrush");
@@ -488,13 +488,8 @@ namespace winrt::Folia {
 
             ModelProfile ValidatedConnection() const {
                 auto connection = Connection();
-                transport::CompletionConfig config;
-                config.baseUrl = connection.baseUrl;
-                config.protocol = static_cast<int>(connection.protocol);
-                config.fullUrl = connection.fullUrl;
-                config.catalogUrl = connection.catalogUrl;
-                auto error = transport::ValidateCompletionService(config);
-                if (!error.empty()) throw std::invalid_argument(error);
+                (void)transport::Endpoint(connection.baseUrl, connection.protocol, transport::Route::Model, connection.fullUrl);
+                if (!connection.catalogUrl.empty()) transport::ValidateUrl(connection.catalogUrl);
                 if (connection.name.empty() || connection.name.size() > 128)
                     throw std::invalid_argument(to_string(Localize(L"ChatInvalidProfile")));
                 connection.iconPng = draft.iconPng;
@@ -576,16 +571,12 @@ namespace winrt::Folia {
                 Microsoft::UI::Dispatching::DispatcherQueue queue) {
                 co_await resume_background();
                 auto start = std::chrono::steady_clock::now();
-                std::vector<transport::CompletionModel> offered;
+                std::vector<folia::ai::CatalogModel> offered;
                 hstring error;
                 try {
-                    transport::CompletionConfig config;
-                    config.baseUrl = profile.baseUrl;
-                    config.protocol = static_cast<int>(profile.protocol);
-                    config.fullUrl = profile.fullUrl;
-                    config.catalogUrl = profile.catalogUrl;
-                    offered = transport::FetchCompletionModels(config, stop,
-                        key ? std::move(*key) : profile.id.empty() ? std::wstring{} : ProfileKey(profile), Preset(profile.providerType).catalog);
+                    auto endpoint = transport::CatalogEndpoint(profile.baseUrl, profile.protocol, profile.fullUrl, profile.catalogUrl);
+                    offered = transport::DiscoverModels(endpoint, profile.protocol,
+                        key ? std::move(*key) : profile.id.empty() ? std::wstring{} : ProfileKey(profile), stop, Preset(profile.providerType).catalog);
                 } catch (std::exception const& e) { error = to_hstring(e.what()); }
                 catch (hresult_error const& e) { error = e.message(); }
                 if (stop.stop_requested()) co_return;

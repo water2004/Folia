@@ -4112,7 +4112,9 @@
       "count": 1,
       "original_files": [
         "tests/app/test_inline_completion.cpp"
-      ]
+      ],
+      "replaced_by": "completion captures bounded Markdown without a full document serialization",
+      "replacement_reason": "Capture now projects a bounded Markdown slice. The regression checks literal source in both views, selection gating, and zero full-document parses and serializations."
     },
     {
       "name": "completion configurable budgets stay bounded for a ten megabyte document",
@@ -8552,7 +8554,12 @@
       "count": 1,
       "original_files": [
         "tests/completion/edit.cpp"
-      ]
+      ],
+      "replaced_by": [
+        "completion calculates none partial and full coverage from the live line",
+        "completion preserves literal Unicode TeX and leading line breaks"
+      ],
+      "replacement_reason": "Literal completions use the current line to compute the range. Former operation tags are tested as ordinary source text."
     },
     {
       "name": "insert_text_edits_only_the_target_inline_source",
@@ -12627,7 +12634,12 @@
       "count": 1,
       "original_files": [
         "tests/completion/edit.cpp"
-      ]
+      ],
+      "replaced_by": [
+        "completion calculates none partial and full coverage from the live line",
+        "completion preserves literal Unicode TeX and leading line breaks"
+      ],
+      "replacement_reason": "Replacement coverage comes from the live suffix. The reply tests preserve literal line endings, TeX, Unicode, and JSON-shaped text."
     },
     {
       "name": "models without advertised capabilities show an explicit message without inventing list entries",
@@ -14642,7 +14654,12 @@
       "count": 1,
       "original_files": [
         "tests/completion/edit.cpp"
-      ]
+      ],
+      "replaced_by": [
+        "completion sends the actual right-hand source and covers only the current line",
+        "completion projects real Markdown through nested quotes lists tasks tables and fences"
+      ],
+      "replacement_reason": "The continuation prompt frames the literal source on either side of the caret. The tests verify its exact content and equivalent source in both views."
     },
     {
       "name": "proof_move_transfers_only_three_present_fields_and_clears_source",
@@ -16447,7 +16464,9 @@
       "count": 1,
       "original_files": [
         "tests/app/test_inline_completion.cpp"
-      ]
+      ],
+      "replaced_by": "source mode completion coverage keeps the original caret in history",
+      "replacement_reason": "Literal continuations can reuse or replace live suffix text. The source-mode test checks exact undo and redo for insertion, copied suffixes, and a replacement. An empty reply represents no suggestion."
     },
     {
       "name": "source mode caret moves do not invalidate text layouts",

@@ -1,17 +1,17 @@
 {
-  "instructions": "Return only the literal source continuation at the cursor. Follow the editing scope and line mode. In a LaTeX scope, continue the formula body, with any annotations inside TeX text commands. Surrounding prose provides notation. Start on the next line when the block body requires it. Stop before an existing closer or the next source line. Supply a missing closer when it completes the unit. Preserve language, notation, indentation, and delimiter spelling. Return empty if a useful continuation is unclear. Use at most ${max_characters} characters. ${policy}",
+  "instructions": "Continue the Markdown at the cursor. For an insertion, return only the new source, including any needed line breaks and indentation. When the existing text inside <editable> and </editable> needs to change, return exactly <replace>UPDATED SOURCE</replace> with the full new source for that span, including any text that should stay. To delete the span, leave the replacement empty. The surrounding source stays unchanged. Use the syntax already at the cursor and follow the requested line mode. Avoid repeating existing text. Return empty if the edit is unclear. Use at most ${max_characters} characters. ${policy}",
   "policies": {
     "conservative": "Complete only a clearly implied local fragment.",
     "balanced": "Prefer a short, useful continuation and stop at the first completed unit.",
     "proactive": "Offer one plausible compact continuation when the document suggests a direction."
   },
   "documentPrefix": "Document source before the cursor:\n",
-  "suffixLabel": "\n\nExisting document source from the next line:\n",
+  "suffixLabel": "\n\nDocument source after the cursor:\n",
   "examples": [
     {
-      "prefix": "The configuration is saved in",
-      "suffix": "\n## Restore defaults",
-      "response": " the workspace settings."
+      "prefix": "For the winter trip, pack ",
+      "suffix": "a light jacket.\n\nCheck the forecast before leaving.",
+      "response": "<replace>a warm coat.</replace>"
     },
     {
       "prefix": "## 收尾检查\n\n- [x] 构建发布包\n- [ ]",

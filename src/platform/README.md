@@ -19,8 +19,10 @@
 - `windows/storage/`: Windows file watching, clipboard-image persistence
   and workspace file operations. Callers coordinate open documents and
   forward progress from the worker thread to the UI.
-- `windows/completion/`: WinHTTP requests and streaming, credential storage,
-  and request cancellation for `folia::windows_completion`.
+- `windows/ai/` owns WinHTTP requests, streaming, model catalog discovery,
+  and credential storage for AI features.
+- `windows/completion/` schedules cancelable completion jobs and passes
+  their prepared prompts to the shared AI transport.
 - `windows/printing/`: Direct2D PDF print-package creation and finalization.
 
 This layer may use Windows, WinRT, Direct2D, and DirectWrite APIs. It must not own Markdown parsing, document mutation, selection, history, or application-shell behavior. Core modules must not depend on this directory.

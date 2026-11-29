@@ -192,8 +192,8 @@ namespace winrt::Folia::models {
     std::string ImportLegacyCompletion(folia::platform::completion::CompletionConfig const& legacy,
                                        std::wstring const& credentialTarget) {
         namespace transport = folia::platform::models;
-        auto endpoint = folia::platform::completion::ResolveCompletionEndpoint(legacy);
-        auto protocol = static_cast<ApiProtocol>(legacy.protocol);
+        auto protocol = legacy.protocol;
+        auto endpoint = transport::Endpoint(legacy.baseUrl, protocol, transport::Route::Model, legacy.fullUrl);
         if (!folia::ai::SupportsReasoningOptions(protocol, {legacy.reasoningEffort}))
             throw std::invalid_argument("Invalid legacy reasoning effort.");
 

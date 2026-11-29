@@ -489,7 +489,7 @@
     <ClCompile Include="..\ai\completion\completion.ixx">
       <Filter>AI Completion</Filter>
     </ClCompile>
-    <ClCompile Include="..\ai\completion\completion.cpp">
+    <ClCompile Include="..\ai\completion\context.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
     <ClCompile Include="..\ai\completion\edit.cpp">
@@ -498,10 +498,16 @@
     <ClCompile Include="..\ai\completion\multiline.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
+    <ClCompile Include="..\ai\completion\prompt.cpp">
+      <Filter>AI Completion</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ai\providers\ModelCatalog.cpp">
+      <Filter>AI Protocols</Filter>
+    </ClCompile>
     <ClCompile Include="completion\CompletionWorkspaceContext.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
-    <ClCompile Include="completion\completion_syntax.ixx">
+    <ClCompile Include="completion\InlineCompletionController.cpp">
       <Filter>AI Completion</Filter>
     </ClCompile>
     <ClCompile Include="..\ai\agent\Agent.cpp">
@@ -1228,6 +1234,12 @@
     </ClInclude>
     <ClInclude Include="..\platform\windows\completion\CompletionHttpTransport.h">
       <Filter>Platform Modules\Completion</Filter>
+    </ClInclude>
+    <ClInclude Include="completion\CompletionWorkspaceContext.h">
+      <Filter>AI Completion</Filter>
+    </ClInclude>
+    <ClInclude Include="completion\InlineCompletionController.h">
+      <Filter>AI Completion</Filter>
     </ClInclude>
     <ClInclude Include="..\platform\windows\printing\PdfPrintJob.h">
       <Filter>Platform Modules\Printing</Filter>

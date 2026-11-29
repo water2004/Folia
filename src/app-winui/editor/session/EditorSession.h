@@ -145,7 +145,8 @@ namespace winrt::Folia
         std::optional<std::u32string> EditableSource(folia::NodeId id) const;
         std::optional<folia::TextSelection> WordSelectionAt(folia::TextPosition position) const;
         std::optional<folia::completion::Context> CaptureCompletionContext(folia::completion::Budget budget = {}) const;
-        std::vector<std::string> CompletionExcerpts(std::size_t limit) const;
+        folia::completion::Edit ClipCompletionEdit(folia::completion::Edit) const;
+        std::optional<std::u32string> CompletionSearchSource(std::size_t characterLimit) const;
         std::optional<EditorDocumentInteraction> InteractionAt(folia::TextPosition position) const;
         folia::TextSelection Selection() const;
         folia::InlineStyle ActiveInlineStyle() const;

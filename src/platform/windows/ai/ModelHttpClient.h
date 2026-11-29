@@ -7,7 +7,9 @@ namespace folia::platform::models {
     enum class Route { Model, Catalog };
     std::string Endpoint(std::string const& address, ai::ApiProtocol, Route = Route::Model, bool fullUrl = false);
     void ValidateUrl(std::string const&);
-    std::string ReadCatalogPage(ai::ApiProtocol, std::string const& endpoint, std::wstring key, std::stop_token);
+    std::string CatalogEndpoint(std::string const& address, ai::ApiProtocol, bool fullUrl, std::string const& catalogUrl = {});
+    std::vector<ai::CatalogModel> DiscoverModels(std::string const& endpoint, ai::ApiProtocol, std::wstring key,
+        std::stop_token, ai::ModelCatalogSchema = ai::ModelCatalogSchema::Protocol);
     using TextDelta = std::function<void(std::string_view)>;
     using StreamObserver = std::function<void(ai::StreamEvent const&)>;
     ai::ModelResult Request(std::string const& baseUrl, ai::ApiProtocol, ai::Json const& prepared,

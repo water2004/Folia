@@ -92,7 +92,7 @@ namespace
                 auto protocol = completion.GetNamedNumber(L"protocol", 0);
                 if (protocol != 0 && protocol != 1 && protocol != 2)
                     throw std::invalid_argument("Invalid legacy AI protocol.");
-                legacy.protocol = static_cast<int>(protocol);
+                legacy.protocol = static_cast<folia::ai::ApiProtocol>(protocol);
                 modelId = models::ImportLegacyCompletion(legacy, L"Folia/InlineCompletion/APIKey");
             }
             for (auto key : {L"baseUrl", L"model", L"protocol"})
@@ -137,10 +137,18 @@ namespace winrt::Folia
                 settings.completionModelId = winrt::to_string(completion.GetNamedString(L"modelId", L""));
                 settings.completion.reasoningEffort = winrt::to_string(completion.GetNamedString(L"reasoningEffort", L""));
                 settings.completion.eagerness = static_cast<folia::completion::Eagerness>(static_cast<int>(completion.GetNamedNumber(L"eagerness", 1)));
-                settings.completion.contextKB = static_cast<std::uint32_t>(completion.GetNamedNumber(L"contextKB", 7));
-                settings.completion.outputTokens = static_cast<std::uint32_t>(completion.GetNamedNumber(L"outputTokens", 128));
+                const auto contextKB = completion.GetNamedNumber(L"contextKB", settings.completion.contextKB);
+                if (contextKB >= 1 && contextKB <= folia::completion::max_context_bytes / 1000)
+                    settings.completion.contextKB = static_cast<std::uint32_t>(contextKB);
+                const auto length = completion.GetNamedNumber(L"suggestionCharacters", settings.completion.suggestionCharacters);
+                if (length >= 1 && length <= folia::completion::max_proposal_characters)
+                    settings.completion.suggestionCharacters = static_cast<std::uint32_t>(length);
                 settings.completion.explicitPromptCache = completion.GetNamedBoolean(L"explicitPromptCache", false);
                 settings.completion.openTabContext = completion.GetNamedBoolean(L"openTabContext", false);
+                const auto referenceLimit = completion.GetNamedNumber(L"referenceDocumentCharacters",
+                    settings.completion.referenceDocumentCharacters);
+                if (referenceLimit >= 1 && referenceLimit <= folia::completion::max_reference_document_characters)
+                    settings.completion.referenceDocumentCharacters = static_cast<std::uint32_t>(referenceLimit);
                 try {
                     if (completion.HasKey(L"prompt"))
                         settings.completion.prompt = ParseCompletionPromptSettings(completion.GetNamedObject(L"prompt"));
@@ -213,9 +221,10 @@ namespace winrt::Folia
                 completion.Insert(L"reasoningEffort", Windows::Data::Json::JsonValue::CreateStringValue(winrt::to_hstring(settings.completion.reasoningEffort)));
             completion.Insert(L"eagerness", Windows::Data::Json::JsonValue::CreateNumberValue(static_cast<int>(settings.completion.eagerness)));
             completion.Insert(L"contextKB", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.contextKB));
-            completion.Insert(L"outputTokens", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.outputTokens));
+            completion.Insert(L"suggestionCharacters", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.suggestionCharacters));
             completion.Insert(L"explicitPromptCache", Windows::Data::Json::JsonValue::CreateBooleanValue(settings.completion.explicitPromptCache));
             completion.Insert(L"openTabContext", Windows::Data::Json::JsonValue::CreateBooleanValue(settings.completion.openTabContext));
+            completion.Insert(L"referenceDocumentCharacters", Windows::Data::Json::JsonValue::CreateNumberValue(settings.completion.referenceDocumentCharacters));
             if (settings.completion.prompt)
                 completion.Insert(L"prompt", SerializeCompletionPromptSettings(*settings.completion.prompt));
             root.Insert(L"completion", completion);

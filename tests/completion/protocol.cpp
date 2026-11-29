@@ -11,6 +11,46 @@ std::string text(ModelResult const& result) {
     return out;
 }
 suite completion_protocol_tests = [] {
+    "model discovery uses the selected catalog schema for an aliased OpenRouter model"_test = [] {
+        auto payload = R"({"data":[{"id":"alias","name":"Alias via gateway","context_length":64000,
+            "top_provider":{"max_completion_tokens":4096},"architecture":{"input_modalities":["text","image"]}},
+            {"id":"text-only"}]})";
+        auto catalog = ParseModelCatalogPage(payload, ApiProtocol::Responses, ModelCatalogSchema::OpenRouter);
+        auto const& model = catalog.models.front();
+        expect(model.name == "Alias via gateway" && model.vision);
+        expect(model.maxInputTokens.value_or(0) == 64000_u && model.maxOutputTokens.value_or(0) == 4096_u);
+        expect(model.reasoningEfforts.empty() && !model.webSearch);
+        expect(!catalog.models.back().maxInputTokens && !catalog.models.back().vision);
+        expect(ParseModelCatalogPage(payload, ApiProtocol::Responses).models.front().name.empty());
+    };
+    "OpenAI model discovery never infers reasoning capabilities from IDs or private fields"_test = [] {
+        for (const auto protocol : {ApiProtocol::ChatCompletions, ApiProtocol::Responses}) {
+            auto page = ParseModelCatalogPage(R"({"data":[{"id":"reasoning-high-model","owned_by":"fixture",
+                "effort":{"supported_levels":["low","high"]},"capabilities":{"effort":{"supported":true,"high":{"supported":true}}}}]})", protocol);
+            expect(page.models.size() == 1_u);
+            expect(page.models[0].id == "reasoning-high-model");
+            expect(page.models[0].reasoningEfforts.empty());
+            expect(ParseModelCatalogPage(R"({"data":[{"id":"fixture"}]})", protocol).models[0].reasoningEfforts.empty());
+            expect(ParseModelCatalogPage(R"({"data":[]})", protocol).models.empty());
+        }
+    };
+    "Anthropic model discovery reads only explicitly supported capabilities"_test = [] {
+        auto page = ParseModelCatalogPage(R"({"data":[{"id":"fixture","display_name":"Fixture Claude",
+            "max_input_tokens":128000,"max_tokens":8192,"capabilities":{"image_input":{"supported":false},"server_tools":{"web_fetch":{"supported":true},"web_search":{"supported":false}},
+            "effort":{"supported":true,"low":{"supported":true},"medium":{"supported":false},"max":{"supported":true}}}}],
+            "has_more":true,"last_id":"model/a+b"})", ApiProtocol::AnthropicMessages);
+        expect(page.next == "model/a+b"); expect(page.models[0].name == "Fixture Claude");
+        expect(page.models[0].reasoningEfforts == std::vector<std::string>{"low", "max"});
+        expect(page.models[0].maxInputTokens.value_or(0) == 128000_u);
+        expect(page.models[0].maxOutputTokens.value_or(0) == 8192_u);
+        expect(!page.models[0].vision && page.models[0].webFetch && !page.models[0].webSearch);
+        auto unspecified = ParseModelCatalogPage(R"({"data":[{"id":"fixture","max_tokens":null}]})", ApiProtocol::AnthropicMessages).models.front();
+        expect(!unspecified.webFetch && unspecified.name.empty() && !unspecified.vision && !unspecified.maxInputTokens && !unspecified.maxOutputTokens);
+        expect(ParseModelCatalogPage(R"({"data":[{"id":"a"},{"id":"a"}]})", ApiProtocol::ChatCompletions).models.size() == 1_u);
+        for (auto json : {R"({"data":[{}]})", R"({"data":[{"id":42}]})", R"({"data":{}})",
+             R"({"data":[],"has_more":true})", R"({"data":[{"id":"a"}],"has_more":true})"})
+            expect(throws([&] { (void)ParseModelCatalogPage(json, ApiProtocol::AnthropicMessages); }));
+    };
     "conversation cache boundaries follow the provider and the model in both OpenAI formats"_test = [] {
         ModelRequest request;
         request.model = "gpt-5.6";

@@ -47,6 +47,12 @@ std::string Endpoint(std::string const& base, ai::ApiProtocol protocol, Route ro
     return std::string(path.substr(0, path.size() - paths[index].size())) + "/models" +
         (queryAt == base.npos ? std::string{} : base.substr(queryAt));
 }
+std::string CatalogEndpoint(std::string const& address, ai::ApiProtocol protocol, bool fullUrl, std::string const& catalogUrl) {
+    if (catalogUrl.empty()) return Endpoint(address, protocol, Route::Catalog, fullUrl);
+    ValidateUrl(catalogUrl);
+    return catalogUrl;
+}
+
 std::wstring LoadKey(std::wstring const& target) {
     PCREDENTIALW credential = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
@@ -336,12 +342,38 @@ ai::ModelResult RequestChat(std::string const& address, ai::ApiProtocol protocol
     }
 }
 
-std::string ReadCatalogPage(ai::ApiProtocol protocol, std::string const& endpoint, std::wstring key, std::stop_token stop) {
+static std::string ReadCatalogPage(ai::ApiProtocol protocol, std::string const& endpoint, std::wstring key, std::stop_token stop) {
     std::string response;
     Exchange(protocol, endpoint, L"GET", {}, stop, std::move(key), [&](bool, std::string_view text) {
         response.append(text);
         return false;
     }, std::chrono::seconds(15));
     return response;
+}
+
+std::vector<ai::CatalogModel> DiscoverModels(std::string const& endpoint, ai::ApiProtocol protocol,
+    std::wstring key, std::stop_token stop, ai::ModelCatalogSchema schema) {
+    std::vector<ai::CatalogModel> models;
+    std::vector<std::string> cursors;
+    auto url = endpoint;
+    for (int count = 0; count < 16; ++count) {
+        auto response = ReadCatalogPage(protocol, url, key, stop);
+        if (stop.stop_requested()) return {};
+        auto page = ai::ParseModelCatalogPage(response, protocol, schema);
+        for (auto& model : page.models)
+            if (std::ranges::find(models, model.id, &ai::CatalogModel::id) == models.end()) models.push_back(std::move(model));
+        if (models.size() > 4096) throw std::runtime_error("Model list exceeds limit.");
+        if (page.next.empty()) return models;
+        if (std::ranges::find(cursors, page.next) != cursors.end()) throw std::runtime_error("Repeated model pagination cursor.");
+        cursors.push_back(page.next);
+        std::string encoded;
+        constexpr char hex[] = "0123456789ABCDEF";
+        for (unsigned char c : page.next) {
+            if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') encoded += c;
+            else { encoded += '%'; encoded += hex[c >> 4]; encoded += hex[c & 15]; }
+        }
+        url = endpoint + (endpoint.find('?') == std::string::npos ? "?" : "&") + "after_id=" + encoded;
+    }
+    throw std::runtime_error("Too many model metadata pages.");
 }
 }

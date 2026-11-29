@@ -64,7 +64,13 @@ double evaluate(std::array<double, multiline_feature_count> const& features) {
 
 std::array<double, multiline_feature_count> multiline_features(Context const& context) {
     const std::string_view prefix = context.prefix;
-    const std::string_view suffix = context.suffix;
+    // The model was trained on the lines following the cursor line. The
+    // provider also receives the current line's right-hand source.
+    const auto after = std::string_view(context.suffix);
+    const auto end = after.find_first_of("\r\n");
+    auto next = end == after.npos ? after.size() : end + 1;
+    if (end != after.npos && after[end] == '\r' && next < after.size() && after[next] == '\n') ++next;
+    const auto suffix = after.substr(next);
     const auto active = last_line(prefix);
     const auto trimmed = rstrip(prefix);
     std::array<double, multiline_feature_count> result{
@@ -83,17 +89,14 @@ std::array<double, multiline_feature_count> multiline_features(Context const& co
         edge(trimmed, false),
         edge(lstrip(suffix), true),
         static_cast<double>(context.structure.depth),
-        static_cast<double>(!context.structure.closing.empty()),
+        static_cast<double>(context.structure.has_fence),
     };
     result.at(16 + static_cast<std::size_t>(context.structure.block)) = 1;
     return result;
 }
 
-bool request_multiline(Context const& context) {
-    const auto block = context.structure.block;
-    if (context.structure.inline_only || block == Block::Heading || block == Block::Cell) return false;
-    if ((block == Block::Code || block == Block::Math)
-        && (context.structure.opening_line || context.structure.empty_body)) return true;
-    return evaluate(multiline_features(context)) >= multiline_threshold;
+LineMode select_line_mode(Context const& context) {
+    return context.structure.starts_fenced_body || evaluate(multiline_features(context)) >= multiline_threshold
+        ? LineMode::Multiline : LineMode::SingleLine;
 }
 }

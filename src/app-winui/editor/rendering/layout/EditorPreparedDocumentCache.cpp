@@ -141,10 +141,22 @@ namespace winrt::Folia
             layoutAffectedByCaret(previousActiveBlock),
             layoutAffectedByCaret(activeBlock));
         auto completionGeneration = frame.completion ? frame.completion->generation : 0;
-        auto completionChanged = preparedDocument && preparedDocument->completionGeneration != completionGeneration;
+        const auto completionOwner = frame.completion ? frame.completion->position.container_id : folia::NodeId{};
+        const auto previousCompletionOwner = preparedDocument ? preparedDocument->completionOwner : folia::NodeId{};
+        const auto completionChanged = preparedDocument && (preparedDocument->completionGeneration != completionGeneration
+            || previousCompletionOwner != completionOwner);
+        auto fragmentFor = [&](folia::NodeId owner) -> std::optional<std::size_t> {
+            if (!sourceMode) return frame.renderModel.fragment_for_owner(owner);
+            if (auto rank = frame.renderModel.editable_index.find(owner.v)) return rank->second;
+            return {};
+        };
+        const auto previousCompletionBlock = completionChanged
+            ? preparedDocument->FindOwnerBlock(previousCompletionOwner) : std::nullopt;
+        const auto completionBlock = completionChanged ? fragmentFor(completionOwner) : std::nullopt;
         if (completionChanged && !invalidationPlan.rebuildAll) {
-            for (auto index : {previousActiveBlock, activeBlock})
-                if (index && std::ranges::find(invalidationPlan.invalidatedBlocks, *index) == invalidationPlan.invalidatedBlocks.end())
+            for (auto index : {fragmentFor(previousCompletionOwner), completionBlock})
+                if (index && *index < frame.renderModel.blocks.size()
+                    && std::ranges::find(invalidationPlan.invalidatedBlocks, *index) == invalidationPlan.invalidatedBlocks.end())
                     invalidationPlan.invalidatedBlocks.push_back(*index);
         }
         // An asynchronous embedded update may have replaced an intrinsic
@@ -190,11 +202,11 @@ namespace winrt::Folia
                     auto& candidate = previous->blocks[found->second];
                     if (candidate.sourceMode != source.source_mode
                         || candidate.presentationKey != source.presentation_key) continue;
+                    if (previousCompletionBlock == found->second || completionBlock == index) continue;
                     auto activeOwner = previousActiveBlock == found->second || activeBlock == found->second;
-                    if (!source.source_mode && activeOwner && (completionChanged
-                        || (invalidationPlan.activePositionChanged
-                            && (!source.materialized || candidate.Visuals().caretPresentation != CaretPresentationState(
-                                source, caret, frame.renderModel.editable_index))))) continue;
+                    if (!source.source_mode && activeOwner && invalidationPlan.activePositionChanged
+                        && (!source.materialized || candidate.Visuals().caretPresentation != CaretPresentationState(
+                            source, caret, frame.renderModel.editable_index))) continue;
                     preparedDocument->blocks[index] = std::move(candidate);
                     retained[found->second] = true;
                     previousIndices[index] = found->second;
@@ -270,6 +282,7 @@ namespace winrt::Folia
         }
         preparedDocument->selection = selection;
         preparedDocument->completionGeneration = completionGeneration;
+        preparedDocument->completionOwner = completionOwner;
     }
 
     void EditorPreparedDocumentCache::EnsureGeometry(

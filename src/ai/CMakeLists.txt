@@ -33,10 +33,12 @@ target_sources(folia_ai
         agent/Context.cpp
         agent/HostedSearch.cpp
         agent/ToolOutput.cpp
-        completion/completion.cpp
+        completion/context.cpp
         completion/edit.cpp
         completion/multiline.cpp
+        completion/prompt.cpp
         providers/ModelAdapter.cpp
+        providers/ModelCatalog.cpp
         providers/ModelCodec.cpp
         providers/ModelTypes.cpp
         providers/ModelValidation.cpp

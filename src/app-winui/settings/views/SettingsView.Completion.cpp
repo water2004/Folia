@@ -7,6 +7,32 @@
 #include "settings/views/SettingsView.h"
 
 namespace winrt::Folia {
+    namespace {
+        using namespace Microsoft::UI::Xaml::Controls;
+
+        ComboBox BudgetChoice(std::vector<std::uint32_t> sizes, std::uint32_t selected,
+            wchar_t const* unit) {
+            if (!std::ranges::contains(sizes, selected)) {
+                sizes.push_back(selected);
+                std::ranges::sort(sizes);
+            }
+            auto combo = settings_ui::Choice();
+            settings_ui::cards::ChoiceStyle(combo);
+            for (auto size : sizes) {
+                ComboBoxItem item;
+                item.Content(box_value(LocalizeFormat(unit, {to_hstring(size)})));
+                item.Tag(box_value(size));
+                combo.Items().Append(item);
+            }
+            combo.SelectedIndex(static_cast<int>(std::ranges::find(sizes, selected) - sizes.begin()));
+            return combo;
+        }
+
+        std::uint32_t SelectedBudget(ComboBox const& combo) {
+            return unbox_value<std::uint32_t>(combo.SelectedItem().as<ComboBoxItem>().Tag());
+        }
+    }
+
     Microsoft::UI::Xaml::UIElement SettingsView::BuildCompletionPage() {
         using namespace ui;
         using namespace models;
@@ -51,18 +77,27 @@ namespace winrt::Folia {
         fields.Children().Append(cards::Setting(
             {Localize(L"AIEagerness"), Localize(L"AIEagernessDescription"), cards::Icon(WorkspaceIcon::Prediction)},
             eagerness, cards::Placement::Wrap));
-        TextBox context, output;
-        auto field = [&](TextBox const& input, wchar_t const* name, std::uint32_t value) {
-            TextField(input, Localize(name), TextInput::Number);
-            input.Text(to_hstring(value));
-            fields.Children().Append(input);
-        };
-        field(context, L"AIContextKB", appliedSettings_.completion.contextKB);
-        field(output, L"AIOutputTokens", appliedSettings_.completion.outputTokens);
+        auto context = BudgetChoice({1, 4, 7, 16, 32, 64}, appliedSettings_.completion.contextKB, L"AIContextSizeOption");
+        fields.Children().Append(cards::Setting(
+            {Localize(L"AIContextKB"), {}, cards::Icon(WorkspaceIcon::Document)}, context, cards::Placement::Wrap));
+        auto output = BudgetChoice({64, 128, 256, folia::completion::max_proposal_characters},
+            appliedSettings_.completion.suggestionCharacters, L"AICompletionCharacterOption");
+        fields.Children().Append(cards::Setting(
+            {Localize(L"AICompletionLength"), {}, cards::Icon(WorkspaceIcon::TextLayout)}, output, cards::Placement::Wrap));
         auto openTabs = cards::Switch(appliedSettings_.completion.openTabContext);
         fields.Children().Append(cards::Setting(
             {Localize(L"AICompletionOpenTabs"), Localize(L"AICompletionOpenTabsDescription"), cards::Icon(WorkspaceIcon::Prediction)},
             openTabs));
+        auto referenceLimit = BudgetChoice({1'000, 5'000, folia::completion::default_reference_document_characters,
+                25'000, 50'000, folia::completion::max_reference_document_characters},
+            appliedSettings_.completion.referenceDocumentCharacters, L"AICompletionCharacterOption");
+        referenceLimit.IsEnabled(openTabs.IsOn());
+        openTabs.Toggled([referenceLimit](auto const& sender, auto const&) {
+            referenceLimit.IsEnabled(sender.template as<ToggleSwitch>().IsOn());
+        });
+        fields.Children().Append(cards::Setting(
+            {Localize(L"AICompletionReferenceLimit"), Localize(L"AICompletionReferenceLimitDescription"),
+                cards::Icon(WorkspaceIcon::Document)}, referenceLimit, cards::Placement::Wrap));
         auto cache = cards::Switch(appliedSettings_.completion.explicitPromptCache);
         auto cacheRow = cards::Setting(
             {Localize(L"AIExplicitCache"), Localize(L"AIExplicitCacheDescription"), cards::Icon(WorkspaceIcon::Cache)}, cache);
@@ -97,29 +132,23 @@ namespace winrt::Folia {
         actions.Children().Append(status);
         panel.Children().Append(actions);
         panel.Children().Append(cards::Section(Localize(L"SettingsRelated"), related));
-        save.Click([weak = weak_from_this(), enabled, model, choices, effort, eagerness, context, output, cache, openTabs, status](auto const&, auto const&) {
+        save.Click([weak = weak_from_this(), enabled, model, choices, effort, eagerness, context, output,
+            cache, openTabs, referenceLimit, status](auto const&, auto const&) {
             auto self = weak.lock();
             if (!self || self->detached_ || !self->applySettings_) return;
             auto proposed = self->appliedSettings_;
             const auto index = model.SelectedIndex();
             if (enabled.IsOn() && index < 0) { SetStatus(status, Localize(L"ChatPickModel"), true); return; }
-            auto parse = [](TextBox const& field, std::uint32_t& value) {
-                auto bytes = FieldText(field);
-                auto result = std::from_chars(bytes.data(), bytes.data() + bytes.size(), value);
-                return result.ec == std::errc{} && result.ptr == bytes.data() + bytes.size();
-            };
             auto& config = proposed.completion;
-            if (!parse(context, config.contextKB) || !parse(output, config.outputTokens) ||
-                config.contextKB < 1 || config.contextKB > 64 || config.outputTokens < 16 || config.outputTokens > 4096) {
-                SetStatus(status, Localize(L"AIBudgetInvalid"), true);
-                return;
-            }
+            config.contextKB = SelectedBudget(context);
+            config.suggestionCharacters = SelectedBudget(output);
             proposed.completionModelId = index < 0 ? std::string{} : choices->at(index).model.id;
             config.enabled = enabled.IsOn();
             config.reasoningEffort = SelectedEffort(effort);
             config.eagerness = static_cast<folia::completion::Eagerness>(eagerness.SelectedIndex());
             config.explicitPromptCache = cache.Visibility() == Visibility::Visible && cache.IsOn();
             config.openTabContext = openTabs.IsOn();
+            config.referenceDocumentCharacters = SelectedBudget(referenceLimit);
             if (auto error = self->applySettings_(proposed)) { SetStatus(status, *error, true); return; }
             self->settings_.completion = config;
             self->settings_.completionModelId = proposed.completionModelId;

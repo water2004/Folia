@@ -2,7 +2,7 @@
 
 #include "settings/storage/ModelCatalog.h"
 #include "settings/storage/ProviderPresets.h"
-#include "windows/completion/CompletionHttpTransport.h"
+import folia.ai.model;
 
 namespace winrt::Folia::settings_ui {
     class ProviderModelForm : public std::enable_shared_from_this<ProviderModelForm> {
@@ -13,7 +13,7 @@ namespace winrt::Folia::settings_ui {
             Save save, Command cancel, Command remove, Command fetch);
         Microsoft::UI::Xaml::UIElement Element() const { return panel_; }
         void QueryStatus(winrt::hstring const& text, bool busy = false, bool error = false);
-        void SetCatalog(std::vector<folia::platform::completion::CompletionModel>);
+        void SetCatalog(std::vector<folia::ai::CatalogModel>);
 
     private:
         ProviderModelForm(models::ConfiguredModel, models::ModelProfile const&);
@@ -28,7 +28,7 @@ namespace winrt::Folia::settings_ui {
 
         models::ConfiguredModel draft_;
         models::ProviderRoute const& route_;
-        std::vector<folia::platform::completion::CompletionModel> catalog_;
+        std::vector<folia::ai::CatalogModel> catalog_;
         std::vector<std::pair<std::string, Microsoft::UI::Xaml::Controls::CheckBox>> levels_;
         Microsoft::UI::Xaml::Controls::StackPanel panel_{nullptr};
         Microsoft::UI::Xaml::Controls::VariableSizedWrapGrid efforts_;
