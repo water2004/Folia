@@ -11,7 +11,7 @@ namespace winrt::Folia::models {
     struct ConfiguredModel {
         std::string id, name, provider, upstream, effort;
         bool webSearch = false;
-        std::vector<std::string> efforts;
+        std::vector<std::string> efforts; // Lowest to highest, in the order shown by the chat picker.
         std::optional<std::uint32_t> maxInputTokens, maxOutputTokens;
         bool vision = false;
         bool enabled = true;

@@ -167,14 +167,17 @@ namespace {
                 if (wire.cacheSession.empty()) {
                     expect(wire.tools.empty());
                     expect(!wire.webSearch);
+                    expect(wire.reasoning.effort == "economy");
                     expect(PlainText(wire.messages.back()).contains("User message\n"));
                     return Answer("Summary");
                 }
                 expect(PlainText(wire.messages.back()) == "Latest question");
                 expect(PlainText(wire.messages[1]).ends_with("Summary"));
+                expect(wire.reasoning.effort == "high");
                 return Answer("New answer");
             };
-            Options options{"fixture"};
+            Options options{"fixture", "high"};
+            options.lowestEffort = "economy";
             options.contextTokens = 1500;
             options.cacheSession = "session";
             expect(Run(history, options, {}, request, {}, {}).markdown == "New answer");
@@ -296,6 +299,51 @@ namespace {
             auto stopped = [&](auto const&, auto, auto const&) { cancel.request_stop(); return Answer("discard"); };
             expect(throws([&] { Compact(history, Options{"fixture"}, stopped, cancel.get_token()); }));
             expect(history.summary == "Page seven" && history.summarized == 2_u);
+        };
+
+        "compaction uses configured output on the first request and accepts a long summary"_test = [] {
+            const auto original = "Leading fact " + std::string(70'000, 'a') + " last fact";
+            const auto summary = "Summary " + std::string(10'000, 'b');
+            History history{{{MessageRole::User, original}, {MessageRole::Assistant, "Recorded"}}};
+            Options options{"fixture", "high"};
+            options.lowestEffort = "economy";
+            options.contextTokens = 1'048'576;
+            options.outputTokens = 100'000;
+            unsigned requests = 0;
+            auto summarize = [&](ModelRequest const& wire, std::stop_token, Progress const&) {
+                ++requests;
+                expect(wire.maxOutputTokens == 100'000_u && wire.reasoning.effort == "economy");
+                expect(PlainText(wire.messages.back()).contains(original));
+                return Answer(summary);
+            };
+            expect(Compact(history, options, summarize, {}));
+            expect(requests == 1_u && history.summarized == 2_u);
+            expect(history.summary == summary && history.entries.front().markdown == original);
+        };
+
+        "compaction reports the output it actually sent and preserves history on failure"_test = [] {
+            History history{{{MessageRole::User, "Remember page seven"}, {MessageRole::Assistant, "Recorded"}}};
+            Options options{"fixture", "high"};
+            options.contextTokens = 256;
+            options.outputTokens = 100'000;
+            std::uint32_t allowance = 0;
+            unsigned requests = 0;
+            auto summarize = [&](ModelRequest const& wire, std::stop_token, Progress const&) {
+                ++requests;
+                allowance = wire.maxOutputTokens;
+                expect(wire.reasoning.effort.empty());
+                auto result = Answer("Partial summary");
+                result.finish = FinishReason::Truncated;
+                return result;
+            };
+            try {
+                Compact(history, options, summarize, {});
+                expect(false);
+            } catch (std::runtime_error const& error) {
+                expect(std::string_view(error.what()).contains(std::to_string(allowance) + "-token"));
+            }
+            expect(requests == 1_u && allowance > 0_u && allowance < options.contextTokens);
+            expect(history.summarized == 0_u && history.summary.empty() && history.entries.size() == 2_u);
         };
 
         "agent completes long tool sequences including repeated arguments and a server pause"_test = [] {
@@ -499,12 +547,16 @@ namespace {
         "agent keeps local tools and selected reasoning when the search format requires an isolated query"_test = [] {
             Tool local{{"list_open_tabs","List tabs",{{"type","object"}}}, [](auto const&, auto) { return Json::array(); }};
             Options options{"proxy-alias", "none", WebSearchDialect::DeepSeek};
+            options.lowestEffort = "none";
+            options.contextTokens = 1'048'576;
+            options.outputTokens = 100'000;
             History history{{{MessageRole::User, "A local private draft"}, {MessageRole::Assistant, "Reviewed"}, {MessageRole::User,"Find public docs"}}};
             unsigned requests = 0;
             auto request = [&](ModelRequest const& wire, auto, Progress const&) {
                 ++requests;
                 expect(wire.reasoning.effort == "none");
                 if (wire.webSearch) {
+                    expect(wire.maxOutputTokens == 100'000_u);
                     expect(wire.tools.empty() && wire.messages.size() == 2_u);
                     expect(PlainText(wire.messages.back()) == "public Python documentation");
                     auto result = Answer("Official docs.");

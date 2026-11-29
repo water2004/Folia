@@ -10,7 +10,6 @@ namespace winrt::Folia::chat {
     using namespace ui;
     using namespace models;
     using folia::ai::MessageRole;
-    using folia::ai::agent::Options;
     using folia::ai::agent::ProgressKind;
     namespace {
         std::mutex runningMutex;
@@ -44,13 +43,11 @@ namespace winrt::Folia::chat {
         hstring status;
         try {
             auto [model, profile] = Resolve(routes_.at(index).model.id);
+            auto options = MakeChatOptions(model, conversation_.effort);
             SetBusy(true);
             Report(Localize(L"ChatCompacting"));
             co_await resume_background();
             auto history = LoadHistory(id);
-            Options options{model.upstream};
-            if (model.maxInputTokens) options.contextTokens = *model.maxInputTokens;
-            if (model.maxOutputTokens) options.outputTokens = *model.maxOutputTokens;
             changed = folia::ai::agent::Compact(history, options, MakeChatRequest(std::move(profile)), stop);
             if (changed) AppendCompaction(id, history);
         } catch (std::exception const& error) { status = to_hstring(error.what()); }
@@ -147,10 +144,8 @@ namespace winrt::Folia::chat {
         try {
             using namespace folia::ai;
             if (!CanGenerateTitle(id)) co_return;
-            ModelRequest wire;
-            wire.model = model.upstream;
-            wire.maxOutputTokens = (std::min)(model.maxOutputTokens.value_or(512u), 512u);
-            wire.reasoning.effort = model.ResolveEffort({});
+            const auto options = MakeChatOptions(model);
+            auto wire = options.MakeRequest(options.lowestEffort);
             if (prompt.size() > 1600) {
                 std::size_t end = 1600;
                 while ((static_cast<unsigned char>(prompt[end]) & 0xC0) == 0x80) --end;
@@ -163,6 +158,7 @@ namespace winrt::Folia::chat {
             question.role = MessageRole::User;
             question.content.push_back({ContentKind::Text, std::move(prompt)});
             wire.messages = {std::move(instruction), std::move(question)};
+            agent::FitOutput(wire, options);
             auto request = MakeChatRequest(std::move(profile));
             auto result = request(wire, {}, {});
             if (result.finish != FinishReason::Completed) co_return;
@@ -212,12 +208,10 @@ namespace winrt::Folia::chat {
             });
             auto [search, pages] = ResolveHostedTools(model, profile);
             tools.insert(tools.begin(), ConversationHistoryTool(conversation.id));
-            Options options{model.upstream, model.ResolveEffort(conversation.effort), conversation.search ? search : std::nullopt};
+            auto options = MakeChatOptions(model, conversation.effort, conversation.search ? search : std::nullopt);
             options.cacheSession = conversation.id;
             if (pages == folia::ai::PageAccess::WithSearch ? options.webSearch.has_value() : conversation.readPages)
                 options.pages = pages;
-            if (model.maxInputTokens) options.contextTokens = *model.maxInputTokens;
-            if (model.maxOutputTokens) options.outputTokens = *model.maxOutputTokens;
             if (model.vision) options.loadImage = [&](std::string const& image) { return LoadImage(conversation.id, image); };
             auto dispatch = [&](ProgressKind kind, std::string_view text) {
                 auto value = to_hstring(text);

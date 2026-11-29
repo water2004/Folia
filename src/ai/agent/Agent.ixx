@@ -69,6 +69,16 @@ export namespace folia::ai::agent {
         std::function<ContentPart(std::string const&)> loadImage;
         PageAccess pages = PageAccess::None;
         std::string cacheSession;
+        std::string lowestEffort;
+
+        ModelRequest MakeRequest(std::string_view reasoningEffort) const {
+            return {.model = model, .maxOutputTokens = outputTokens, .reasoning = {.effort = std::string(reasoningEffort)}};
+        }
+
+        std::uint32_t OutputFor(std::size_t inputTokens) const {
+            const auto remaining = contextTokens - std::min(contextTokens, inputTokens);
+            return static_cast<std::uint32_t>(std::min<std::size_t>(outputTokens, remaining));
+        }
     };
 
     enum class ProgressKind { TextDelta, TextSnapshot, ReasoningDelta, ReasoningSnapshot, Reading, Compacting, InputUsage, StepStarted, ToolResult, Retrying, HostedSearch, SummaryDelta, ReasoningSummary };
@@ -77,6 +87,7 @@ export namespace folia::ai::agent {
 
     // The caller owns persistence and access decisions. Protocol replay and raw
     // tool results live only within a run, and are discarded at its boundary.
+    void FitOutput(ModelRequest&, Options const&);
     bool Compact(History&, Options const&, Request const&, std::stop_token);
     Entry Run(History&, Options const&, std::span<Tool const>, Request const&, Progress const&, std::stop_token, Entry* partial = nullptr);
 }

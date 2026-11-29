@@ -24,16 +24,14 @@ namespace folia::ai::agent {
                 return {{"error", "Supply a short public query or URL"}};
             if (read && !query.starts_with("https://") && !query.starts_with("http://"))
                 return {{"error", "Supply an HTTP(S) URL"}};
-            ModelRequest wire;
-            wire.model = options.model;
-            wire.reasoning.effort = options.effort;
+            auto wire = options.MakeRequest(options.lowestEffort);
             wire.webSearch = !read;
             if (read) wire.pages = options.pages;
-            wire.maxOutputTokens = (std::min)(options.outputTokens, 768u);
             wire.messages.push_back({MessageRole::System, {{ContentKind::Text,
                 read ? "Use the hosted URL reading tool on the supplied URL. Summarize the page and cite its URL." :
                 "Use hosted web search for the public query. Return a concise factual answer with cited sources."}}});
             wire.messages.push_back({MessageRole::User, {{ContentKind::Text, std::move(query)}}});
+            FitOutput(wire, options);
             auto result = send(wire, stop, {});
             if (stop.stop_requested()) throw std::runtime_error("Web request cancelled");
             if (result.citations.empty() && std::ranges::none_of(result.searches, [](auto const& item) { return !item.failed; }))

@@ -51,6 +51,11 @@ output, Retry starts a new attempt and preserves the interrupted reply.
 The configured maximum output applies independently to each model request.
 
 Type `/` for conversation commands, including model selection and access settings.
+Use `/compact` to summarize completed turns for the next request. The original
+messages remain in chat history. Compaction, automatic titles and isolated web
+requests use the first level in the model's configured reasoning order, or the
+service default if the list is empty. They use the model's configured output
+allowance up to the space left in its context window.
 After the first successful reply, Folia requests a short title from the configured
 model. Renaming the conversation takes precedence over the generated title.
 

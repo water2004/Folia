@@ -31,10 +31,8 @@ namespace folia::ai::agent {
     Entry Run(History& history, Options const& options, std::span<Tool const> tools,
               Request const& request, Progress const& progress, std::stop_token stop, Entry* partial) {
         CheckStop(stop);
-        ModelRequest wire;
-        wire.model = options.model;
+        auto wire = options.MakeRequest(options.effort);
         wire.cacheSession = options.cacheSession;
-        wire.reasoning.effort = options.effort;
 
         Entry owned{MessageRole::Assistant};
         auto& reply = partial ? *partial : owned;
@@ -62,7 +60,6 @@ namespace folia::ai::agent {
         wire.messages = ProjectHistory(history, options);
         auto historySize = wire.messages.size();
         ToolReceipts toolReceipts;
-        wire.maxOutputTokens = options.outputTokens;
         for (;;) {
             CheckStop(stop);
             FitContext(wire, historySize, toolReceipts, history, options, request, notify, stop);

@@ -7,6 +7,15 @@ namespace winrt::Folia::chat {
     using namespace folia::ai;
     using agent::ProgressKind;
 
+    agent::Options MakeChatOptions(models::ConfiguredModel const& model, std::string_view effort,
+        std::optional<WebSearchDialect> search) {
+        agent::Options options{model.upstream, model.ResolveEffort(effort), search};
+        if (!model.efforts.empty()) options.lowestEffort = model.efforts.front();
+        if (model.maxInputTokens) options.contextTokens = *model.maxInputTokens;
+        if (model.maxOutputTokens) options.outputTokens = *model.maxOutputTokens;
+        return options;
+    }
+
     agent::Request MakeChatRequest(models::ProviderConnection connection, std::optional<WebSearchDialect> search) {
         auto const& preset = models::Preset(connection.providerType);
         ProviderRequestOptions adapter{search.value_or(WebSearchDialect::Standard), preset.explicitThinkingToggle, preset.cache};

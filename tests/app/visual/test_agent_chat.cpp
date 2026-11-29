@@ -1099,6 +1099,57 @@ namespace {
             expect(Access::MoveActive(receiver, shell));
         };
 
+        "chat title and compact use the configured output and the first listed effort"_test = [] {
+            auto response = [](std::string text) {
+                using folia::ai::Json;
+                return Json{{"id", "response"}, {"status", "completed"},
+                    {"output", Json::array({{{"type", "message"}, {"role", "assistant"},
+                        {"content", Json::array({{{"type", "output_text"}, {"text", std::move(text)}}})}}})}}.dump();
+            };
+            const auto summary = "Long summary " + std::string(9'000, 'x');
+            completion_tests::Server server(response("A reply"), 200, false, "application/json", {}, 4096,
+                {response("Budget example"), response(summary)});
+            models::ModelProfile draft{{}, "Request budget test", server.baseUrl};
+            draft.models.push_back({{}, "Budget model", {}, "budget-fixture", "a-later", false, {"z-first", "a-later"}});
+            draft.models.front().maxInputTokens = 128'000;
+            draft.models.front().maxOutputTokens = 100'000;
+            auto profile = models::SaveProfile(std::move(draft), std::nullopt);
+            auto conversation = chat::NewConversation("New chat");
+            conversation.model = profile.models.front().id;
+            conversation.effort = "a-later";
+            chat::SaveConversationOptions(conversation);
+            auto window = visual_tests::Window();
+            auto shell = Access::Impl(window);
+            Access::Open(shell, conversation.id);
+            auto cleanup = wil::scope_exit([&] {
+                Access::Close(shell);
+                chat::DeleteConversation(conversation.id);
+                models::DeleteProfile(profile.id);
+            });
+            auto host = Access::Host(shell);
+            Pump([&] { return host.IsLoaded() && host.Content(); });
+            auto input = Find<TextBox>(host, [](auto const& field) { return field.PlaceholderText() == Localize(L"ChatPrompt"); });
+            auto send = Find<Button>(host, [](auto const& button) {
+                return Automation::AutomationProperties::GetName(button) == Localize(L"ChatSend");
+            });
+            expect(fatal(input && send));
+            input.Text(L"Remember a decision.");
+            Invoke(send);
+            Pump([&] { return chat::LoadConversation(conversation.id).title == "Budget example" && send.IsEnabled(); });
+            input.Text(L"/compact");
+            Invoke(send);
+            Pump([&] { return chat::LoadHistory(conversation.id).summary == summary; });
+            const auto page = chat::ReadHistoryPage(conversation.id);
+            expect(page.entries.size() == 2_u && page.compactions == std::vector<std::size_t>{2});
+            expect(fatal(server.receivedRequests.load() == 3_i));
+            for (std::size_t index = 0; index < 3; ++index) {
+                auto const& request = server.requests.at(index);
+                const auto body = folia::ai::Json::parse(request.substr(request.find("\r\n\r\n") + 4));
+                expect(body.at("max_output_tokens").get<unsigned>() == 100'000_u);
+                expect(body.at("reasoning").at("effort").get<std::string>() == (index == 0 ? "a-later" : "z-first"));
+            }
+        };
+
         "agent chat opens a tab, calls the configured model, and reopens the saved conversation"_test = [] {
             completion_tests::Server server(R"({"id":"first","status":"completed","output":[{"type":"function_call",
                 "call_id":"read-1","name":"list_open_tabs","arguments":"{}"}]})",
