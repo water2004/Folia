@@ -6,6 +6,7 @@ import std;
 import folia.markdown.selection;
 import folia.markdown.ast;
 import folia.markdown.document;
+import folia.markdown.document_text;
 import folia.markdown.ids;
 import folia.markdown.inline_parser;
 import folia.markdown.serializer_visitor;
@@ -213,6 +214,72 @@ inline SerializedMarkdownProjection serialize_markdown_region_projection(
     auto emission=serializer_detail::serialize_blocks(document.root.children,begin,end);
     if (end==document.root.children.size()) serializer_detail::append_document_ending(emission,document);
     return serializer_facade_detail::to_public_projection(std::move(emission));
+}
+
+struct MarkdownSourceSlice {
+    std::u32string text;
+    std::optional<std::size_t> cursor;
+};
+
+// Project only the selected source owners and the branches that contain them.
+// The normal serializer supplies formatting and prefix provenance. Only the
+// requested caret is mapped; a long clipped owner needs no dense source map.
+inline MarkdownSourceSlice serialize_markdown_slice(
+    const EditorDocument& document, std::span<const TextSpan> spans,
+    std::size_t source_budget, std::optional<TextPosition> cursor = {}) {
+    serializer_detail::SerializerSlice slice;
+    slice.source_budget = source_budget;
+    for (auto const& span : spans) {
+        auto path = document_block_path(document, span.container_id);
+        if (!path || path->empty()) continue;
+        auto const* node = &document.root;
+        for (auto step : *path) {
+            auto [entry, inserted] = slice.branches.try_emplace(&node->children, SourceRange{step, step + 1});
+            if (!inserted) {
+                entry->second.start = (std::min)(entry->second.start, step);
+                entry->second.end = (std::max)(entry->second.end, step + 1);
+            }
+            node = &node->children[step];
+        }
+        slice.sources.emplace(span.container_id.v, span.source_range);
+    }
+    if (slice.sources.empty()) return {};
+
+    auto range_for = [&](BlockNode const& node) {
+        const auto branch = slice.branches.find(&node.children);
+        return branch != slice.branches.end() ? branch->second : SourceRange{};
+    };
+    struct Frame { const BlockNode* node; SourceRange children; std::size_t begin; };
+    std::vector<Frame> pending{{&document.root, range_for(document.root), 0}};
+    slice.anchors.push_back(document.root.id);
+    while (!pending.empty()) {
+        auto& frame = pending.back();
+        if (frame.children.empty()) {
+            if (frame.node->has_container_source()) {
+                slice.anchor_ranges.emplace(frame.node->id.v, SourceRange{frame.begin, slice.anchors.size()});
+            }
+            pending.pop_back();
+            continue;
+        }
+        const auto& child = frame.node->children[frame.children.start++];
+        pending.push_back({&child, range_for(child), slice.anchors.size()});
+        slice.anchors.push_back(child.id);
+    }
+
+    serializer_detail::SerializerActionVisitor visitor(&slice);
+    visitor.serialize(document.root.children);
+    serializer_detail::SerializerPlanArena arena;
+    serializer_detail::SerializerLinePlanner planner(visitor.writer(), arena);
+    const auto lines = planner.build();
+    auto result = serializer_detail::emit_serializer_lines(arena, lines, visitor.writer().events(), false, cursor);
+    if (!spans.empty() && !document.cached_editable_order.empty()
+        && spans.back().container_id == document.cached_editable_order.back()) {
+        if (auto text = document_editable_text_view(document, spans.back().container_id);
+            text && spans.back().source_range.end == text->size()) {
+            serializer_detail::append_document_ending(result, document);
+        }
+    }
+    return {std::move(result.text), result.cursor};
 }
 
 inline SerializedMarkdownProjection serialize_markdown_projection(

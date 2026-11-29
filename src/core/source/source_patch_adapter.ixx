@@ -114,20 +114,22 @@ inline std::u32string_view body(std::u32string_view source,std::size_t origin,co
     return source.substr(block.begin-origin,block.end-block.begin);
 }
 
-struct BoundInlineEdit { NodeId owner; SourceRange range; std::u32string replacement; };
+struct BoundOwnerEdit { NodeId owner; SourceRange range; std::u32string replacement; };
 
-inline std::optional<std::vector<BoundInlineEdit>> bind_inline_edits(
+inline std::optional<std::vector<BoundOwnerEdit>> bind_owner_edits(
     const EditorDocument& document,const SourceProjectionIndex& projection,const SourcePatch& patch) {
-    std::vector<BoundInlineEdit> result;
+    std::vector<BoundOwnerEdit> result;
     for (const auto& edit:patch.edits) {
         if (edit.inserted.find_first_of(U"\r\n")!=std::u32string::npos
             || edit.removed.find_first_of(U"\r\n")!=std::u32string::npos) return std::nullopt;
-        const auto& root=projection.blocks()[projection.block_at(edit.range_before.start)];
+        const auto& root=projection.block(projection.block_at(edit.range_before.start));
         bool bound=false;
         for (const auto& map:root.owners) {
             const auto* block=find_document_block(document,map.container_id);
-            if (!block || block->has_html_source() || !editable_inline_document(*block)
-                || block->inline_content().syntax_mode==InlineSyntaxMode::HtmlText) continue;
+            if (!block || block->has_html_source()) continue;
+            const auto* inlines = editable_inline_document(*block);
+            if ((!inlines && !editable_raw_block_source(*block))
+                || (inlines && inlines->syntax_mode==InlineSyntaxMode::HtmlText)) continue;
             const auto begin=edit.range_before.start-root.begin;
             const auto end=edit.range_before.end-root.begin;
             const auto first=map.source_to_serialized.lower_bound(begin);
@@ -150,8 +152,8 @@ inline std::optional<std::vector<BoundInlineEdit>> bind_inline_edits(
     return result;
 }
 
-inline bool same_inline_structure(const BlockVec& before,std::size_t first,std::size_t last,
-    const BlockVec& after,std::span<const BoundInlineEdit> edits) {
+inline bool same_owner_structure(const BlockVec& before,std::size_t first,std::size_t last,
+    const BlockVec& after,std::span<const BoundOwnerEdit> edits) {
     if (last-first!=after.size()) return false;
     std::vector<std::pair<const BlockNode*,const BlockNode*>> pending;
     for (auto i=first;i<last;++i) pending.emplace_back(&before[i],&after[i-first]);
@@ -160,11 +162,22 @@ inline bool same_inline_structure(const BlockVec& before,std::size_t first,std::
         if (old->kind!=node->kind || old->children.size()!=node->children.size()
             || old->separator_before!=node->separator_before
             || old->has_html_source() || node->has_html_source()) return false;
+        const auto matches_source=[&](const std::u32string& source,const std::u32string& target) {
+            std::optional<std::u32string> expected;
+            for (const auto& edit:edits) {
+                if (edit.owner!=old->id) continue;
+                if (!expected) expected=source;
+                expected->replace(edit.range.start,edit.range.length(),edit.replacement);
+            }
+            return (expected ? *expected : source)==target;
+        };
         if (const auto* owner=editable_inline_document(*old)) {
-            auto expected=owner->source;
-            for (const auto& edit:edits) if (edit.owner==old->id)
-                expected.replace(edit.range.start,edit.range.length(),edit.replacement);
-            if (expected!=node->inline_content().source || owner->syntax_mode!=node->inline_content().syntax_mode) return false;
+            if (!matches_source(owner->source,node->inline_content().source)
+                || owner->syntax_mode!=node->inline_content().syntax_mode) return false;
+        } else if (const auto* raw=editable_raw_block_source(*old)) {
+            if (!matches_source(*raw,node->block_source.source())
+                || old->block_source.tree().kind!=node->block_source.tree().kind
+                || old->atomic_special().math_delim!=node->atomic_special().math_delim) return false;
         } else if (old->block_source.source()!=node->block_source.source()) return false;
         for (std::size_t i=0;i<old->children.size();++i) pending.emplace_back(&old->children[i],&node->children[i]);
     }
@@ -175,18 +188,23 @@ inline bool same_inline_structure(const BlockVec& before,std::size_t first,std::
 
 inline std::optional<SourceDocumentPatch> apply_source_document_patch(
     EditorDocument& document,const SourceProjectionIndex& projection,
-    std::u32string_view after_source,const SourcePatch& patch) {
+    std::u32string_view after_source,const SourcePatch& patch,SourceRange* required_window=nullptr) {
     using namespace source_patch_adapter_detail;
     if (patch.edits.empty()) return std::nullopt;
     const auto first_touched=projection.block_at(patch.edits.back().range_before.start);
     const auto last_touched=projection.block_at(patch.edits.front().range_before.end);
     auto first=first_touched ? first_touched-1 : 0;
-    auto last=(std::min)(last_touched+2,projection.blocks().size());
+    const auto root_count=document.root.children.size();
+    auto last=(std::min)(last_touched+2,root_count);
     ParsedBlockFragment parsed;
     SerializedMarkdownProjection parsed_projection;
     SourceProjectionRegion region;
     std::u32string old_text,new_text;
     for (;;) {
+        if (first<projection.first_block() || last>projection.end_block()) {
+            if (required_window) *required_window={first,last};
+            return std::nullopt;
+        }
         region=projection.region(first,last);
         const auto new_end=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(region.end)+source_patch_delta(patch));
         new_text=after_source.substr(region.begin,new_end-region.begin);
@@ -206,12 +224,12 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
             [&](const std::string& label){return external(label,false);});
         // Reference definitions are document-scoped. Changing their contribution
         // really can alter owners before and after this source region.
-        if ((first || last!=projection.blocks().size())
+        if ((first || last!=root_count)
             && definitions(document.root.children,first,last)!=definitions(parsed.blocks,0,parsed.blocks.size())) {
-            first=0;last=projection.blocks().size();continue;
+            first=0;last=root_count;continue;
         }
         parsed_projection=serialize_markdown_fragment_projection(parsed.blocks);
-        const bool at_end=last==projection.blocks().size();
+        const bool at_end=last==root_count;
         // A stable unchanged final neighbour closes the grammar context. An
         // unclosed fence/HTML/container must keep expanding into following blocks.
         bool stable=at_end;
@@ -220,7 +238,7 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
             const auto& node=parsed.blocks.back();
             const auto& range=parsed_projection.blocks.back();
             stable=old.kind==node.kind && new_text.substr(range.begin,range.end-range.begin)
-                ==body(old_text,region.begin,projection.blocks()[last-1]);
+                ==body(old_text,region.begin,projection.block(last-1));
         }
         if (stable) break;
         ++last;
@@ -247,6 +265,10 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
             }
         }
     }
+    if (may_need_destination && projection.end_block()<root_count) {
+        if (required_window) *required_window={first,root_count};
+        return std::nullopt;
+    }
 
     const auto revision=document.revision;
     const auto allocation=document.next_node_id;
@@ -259,23 +281,23 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
     // separator belongs to its parsed structure, including the change in
     // newline ownership when a final text owner becomes an empty paragraph.
     if (!parsed.blocks.empty()) parsed.blocks.front().separator_before=document.root.children[first].separator_before;
-    auto bindings=bind_inline_edits(document,projection,patch);
-    if (bindings && same_inline_structure(document.root.children,first,last,parsed.blocks,*bindings)) {
+    auto bindings=bind_owner_edits(document,projection,patch);
+    if (bindings && same_owner_structure(document.root.children,first,last,parsed.blocks,*bindings)) {
         for (const auto& edit:*bindings) {
-            auto applied=document_edit_detail::edit_inline(document,edit.owner,edit.range,edit.replacement,allocator);
+            auto applied=document_edit_detail::edit_block_source(document,edit.owner,edit.range,edit.replacement,allocator);
             if (!applied) return std::nullopt;
             document_edit_detail::append_source_operation(operations,std::move(*applied));
         }
     } else {
         auto same=[&](std::size_t old_index,std::size_t new_index) {
             if (!same_semantics(document.root.children[old_index],parsed.blocks[new_index])) return false;
-            const auto& old=projection.blocks()[old_index];
+            const auto& old=projection.block(old_index);
             const auto& range=parsed_projection.blocks[new_index];
             if (body(old_text,region.begin,old)!=new_text.substr(range.begin,range.end-range.begin)) return false;
             if (old_index==first || new_index==0)
                 return document.root.children[old_index].separator_before==parsed.blocks[new_index].separator_before;
-            const auto old_gap=old_text.substr(projection.blocks()[old_index-1].end-region.begin,
-                old.begin-projection.blocks()[old_index-1].end);
+            const auto previous_end=projection.block(old_index-1).end;
+            const auto old_gap=old_text.substr(previous_end-region.begin,old.begin-previous_end);
             const auto new_gap=new_text.substr(parsed_projection.blocks[new_index-1].end,
                 range.begin-parsed_projection.blocks[new_index-1].end);
             return old_gap==new_gap;
@@ -287,7 +309,7 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
         auto lower=patch.edits.size();
         std::ptrdiff_t delta=0;
         for (auto i=first;i<last;++i) {
-            const auto& old=projection.blocks()[i];
+            const auto& old=projection.block(i);
             while (lower>0 && patch.edits[lower-1].range_before.end<=old.begin) {
                 const auto& edit=patch.edits[--lower];
                 delta+=static_cast<std::ptrdiff_t>(edit.inserted.size())-static_cast<std::ptrdiff_t>(edit.removed.size());
@@ -346,7 +368,7 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
         operations.emplace_back(DocumentMetadataEdit{document.metadata,std::move(metadata)});
         if (!apply_document_operation(document,operations.back(),true)) std::terminate();
     }
-    if (last==projection.blocks().size() && parsed.trailing_line_ending!=document.trailing_line_ending) {
+    if (last==root_count && parsed.trailing_line_ending!=document.trailing_line_ending) {
         operations.emplace_back(DocumentEndingEdit{document.trailing_line_ending,std::move(parsed.trailing_line_ending)});
         if (!apply_document_operation(document,operations.back(),true)) std::terminate();
     }
@@ -358,7 +380,7 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
             // The zero-source destination is appended at the document end.
             // Include it and any untouched invisible suffix in projection and
             // history, without reparsing the suffix or changing its bytes.
-            region=projection.region(first,projection.blocks().size());
+            region=projection.region(first,root_count);
         }
     }
     if (operations.empty()) {document.next_node_id=allocation;return std::nullopt;}
@@ -366,6 +388,61 @@ inline std::optional<SourceDocumentPatch> apply_source_document_patch(
     rollback.commit();
     return SourceDocumentPatch{make_recorded_document_transaction(std::move(operations),{},{},revision,
         document.revision,DocumentTransactionReason::Replace),region};
+}
+
+struct ExactSourceDocumentPatch {
+    SourceDocumentPatch edit;
+    SerializedMarkdownProjection projection;
+};
+
+// A literal source edit uses the same projection check in either view.
+inline std::optional<ExactSourceDocumentPatch> apply_exact_source_document_patch(
+    EditorDocument& document, const SourceProjectionIndex& index, std::u32string_view source,
+    const SourcePatch& patch, SourceRange* required_window = nullptr) {
+    const auto allocation = document.next_node_id;
+    auto edit = apply_source_document_patch(document, index, source, patch, required_window);
+    if (!edit) return std::nullopt;
+    const auto [first,last] = index.current_region(document, edit->region);
+    auto projection = serialize_markdown_region_projection(document, first, last);
+    const auto end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(edit->region.end) + source_patch_delta(patch));
+    if (projection.text == source.substr(edit->region.begin, end - edit->region.begin))
+        return ExactSourceDocumentPatch{std::move(*edit), std::move(projection)};
+
+    if (!apply_document_operations(document, edit->transaction.operations, false)) std::terminate();
+    document.revision = edit->transaction.revision_before;
+    document.next_node_id = allocation;
+    return std::nullopt;
+}
+
+inline std::optional<DocumentTransaction> replace_markdown_at_caret(
+    EditorDocument& document, TextSelection selection, std::u32string_view before, std::u32string_view after) {
+    if (!selection.is_caret() || before == after) return std::nullopt;
+    const auto path = document_block_path(document, selection.active.container_id);
+    if (!path || path->empty()) return std::nullopt;
+    const auto anchor = path->front();
+    const auto count = document.root.children.size();
+    SourceRange window{anchor ? anchor-1 : 0, (std::min)(anchor+2, count)};
+    for (;;) {
+        auto source = serialize_markdown_region_projection(document, window.start, window.end);
+        const auto offset = serialized_offset_for_source_position(source, selection.active);
+        if (!offset || !std::u32string_view(source.text).substr(*offset).starts_with(before)) return std::nullopt;
+        const SourcePatch patch{{{{*offset, *offset + before.size()}, std::u32string(after), std::u32string(before)}},
+            SourceSelection::caret(*offset, selection.active.affinity), SourceSelection::caret(*offset + after.size())};
+        SourceProjectionIndex index;
+        index.reset_window(document, source, window.start, window.end);
+        source.text.replace(*offset, before.size(), after);
+        SourceRange required;
+        auto applied = apply_exact_source_document_patch(document, index, source.text, patch, &required);
+        if (applied) {
+            auto& transaction = applied->edit.transaction;
+            transaction.selection_before = selection;
+            transaction.selection_after = TextSelection::caret(source_projection_detail::valid_position(document,
+                source_position_for_serialized_offset(applied->projection, patch.selection_after.active - applied->edit.region.begin)));
+            return std::move(transaction);
+        }
+        if (required.empty()) return std::nullopt;
+        window = {required.start, (std::min)(count, (std::max)(required.end, window.end + window.length()))};
+    }
 }
 
 } // namespace folia

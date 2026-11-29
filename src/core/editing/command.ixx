@@ -31,7 +31,7 @@ enum class CommandKind {
     DuplicateTableRows, DuplicateTableColumns, DeleteTable,
     InsertTableRowAt, InsertTableColumnAt, MoveTableRowTo, MoveTableColumnTo,
     ToggleCallout, ExtensionCmd,
-    Undo, Redo, Cut, Copy, Paste, ReplaceSourceText, MoveSelection,
+    Undo, Redo, Cut, Copy, Paste, ReplaceSourceText, MoveSelection, ReplaceMarkdownAtCaret,
 };
 
 struct ReplaceTextTarget {
@@ -65,6 +65,7 @@ struct Command {
     std::optional<TextSpan> paste_range;  // Semantic Markdown paste without changing selection first
     bool paste_as_table_grid = false;      // Clipboard identified this payload as TSV
     std::optional<TextPosition> move_destination;
+    std::u32string source_to_replace;    // ReplaceMarkdownAtCaret
 
     static Command InsertText(std::u32string t) { Command c; c.kind = CommandKind::InsertText; c.text = std::move(t); return c; }
     static Command MoveLeft(bool ext)  { Command c; c.kind = CommandKind::MoveLeft;  c.extend_selection = ext; return c; }

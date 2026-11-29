@@ -5,6 +5,8 @@ import std;
 import folia.markdown.ast;
 import folia.markdown.container_source;
 import folia.markdown.ids;
+import folia.markdown.selection;
+import folia.markdown.text_edit;
 
 export namespace folia::serializer_detail {
 
@@ -539,9 +541,17 @@ private:
     SerializerLineId next_line_id_ = 1;
 };
 
+struct SerializerSlice {
+    std::unordered_map<BlockVec const*, SourceRange> branches;
+    std::unordered_map<std::uint64_t, SourceRange> sources;
+    std::unordered_map<std::uint64_t, SourceRange> anchor_ranges;
+    std::vector<NodeId> anchors;
+    std::size_t source_budget = 0;
+};
+
 class SerializerEventWriter {
 public:
-    SerializerEventWriter() = default;
+    explicit SerializerEventWriter(SerializerSlice const* slice = nullptr) : slice_(slice) {}
     SerializerEventWriter(SerializerEventWriter const&) = delete;
     SerializerEventWriter& operator=(SerializerEventWriter const&) = delete;
     SerializerEventWriter(SerializerEventWriter&&) = delete;
@@ -558,6 +568,15 @@ public:
         SerializerMapRule map_rule = SerializerMapRule::FullSource) {
         begin = (std::min)(begin, source.size());
         end = (std::clamp)(end, begin, source.size());
+        if (slice_) {
+            const auto found = slice_->sources.find(owner.v);
+            if (found != slice_->sources.end()) {
+                begin = (std::clamp)(found->second.start, begin, end);
+                end = (std::clamp)(found->second.end, begin, end);
+            } else {
+                end = begin + (std::min)(end - begin, slice_->source_budget);
+            }
+        }
         SerializerEvent event;
         event.kind = SerializerEventKind::SourceSpan;
         event.source = &source;
@@ -575,6 +594,7 @@ public:
         return source_span(owner, source, 0, source.size(), SerializerMapRule::AtomicEndpoints);
     }
     SerializerEventId generated_span(std::u32string_view value) {
+        if (slice_) value = value.substr(0, slice_->source_budget);
         if (value.empty()) return push_event({});
         SerializerEvent event;
         event.kind = SerializerEventKind::GeneratedSpan;
@@ -614,7 +634,26 @@ public:
         SerializerPrefixPolicy policy) {
         SerializerEvent event;
         event.kind = SerializerEventKind::BeginPrefixScope;
-        event.prefix_scope = {id, &source, std::move(policy)};
+        const auto* prefixes = &source;
+        if (slice_ && !source.lines.empty()) {
+            auto& selected = sliced_prefixes_.emplace_back();
+            if (const auto found = slice_->anchor_ranges.find(id.v); found != slice_->anchor_ranges.end()) {
+                const auto range = found->second;
+                std::vector<const ContainerLinePrefix*> records;
+                for (auto owner : std::span(slice_->anchors).subspan(range.start, range.length())) {
+                    const auto span = slice_->sources.find(owner.v);
+                    source.visit_owner(owner, [&](ContainerLinePrefix const& line) {
+                        records.push_back(&line);
+                    }, span == slice_->sources.end() ? std::nullopt : std::optional{span->second});
+                }
+                // The normal writer gives the first physical record priority
+                // when two anchors resolve to the same emitted line.
+                std::ranges::sort(records);
+                for (auto record : records) selected.lines.push_back(*record);
+            }
+            prefixes = &selected;
+        }
+        event.prefix_scope = {id, prefixes, std::move(policy)};
         const auto event_id = push_event(std::move(event));
         open_scopes_.push_back(id);
         return event_id;
@@ -673,6 +712,8 @@ private:
     }
     std::vector<SerializerEvent> events_;
     std::vector<NodeId> open_scopes_;
+    SerializerSlice const* slice_ = nullptr;
+    std::list<ContainerSource> sliced_prefixes_;
     bool invalid_scope_order_ = false;
 };
 
@@ -1057,6 +1098,7 @@ struct SerializerEmission {
     std::vector<SerializerEmittedMap> source_maps;
     std::vector<SerializerEmittedAnchor> syntax_anchors;
     std::vector<SerializerBlockRange> blocks;
+    std::optional<std::size_t> cursor;
 };
 
 // Final output traversal. Rope edges are numeric IDs and the traversal stack is
@@ -1065,7 +1107,8 @@ inline SerializerEmission emit_serializer_lines(
     SerializerPlanArena const& plan,
     std::span<const SerializerLineRecordId> output_lines,
     std::span<const SerializerEvent> events,
-    bool source_mappings = true) {
+    bool source_mappings = true,
+    std::optional<TextPosition> cursor = {}) {
     SerializerEmission result;
     SerializerOwnerMapIndex owner_maps;
     struct PendingRope { SerializerRopeId id; };
@@ -1096,6 +1139,8 @@ inline SerializerEmission emit_serializer_lines(
             }
             if (node.kind == SerializerRopeKind::AtomicMapBoundary) {
                 if (source_mappings) owner_maps.atomic_boundary(node.map_owner, node.map_end_boundary, result.text.size());
+                if (cursor && !result.cursor && cursor->container_id == node.map_owner
+                    && (cursor->source_offset == 0 || node.map_end_boundary)) result.cursor = result.text.size();
                 continue;
             }
             if (node.event >= events.size()) continue;
@@ -1110,6 +1155,11 @@ inline SerializerEmission emit_serializer_lines(
 
             const auto begin = (std::min)(node.text_begin, event.source->size());
             const auto end = (std::clamp)(node.text_end, begin, event.source->size());
+            if (cursor && !result.cursor && event.owner == cursor->container_id
+                && cursor->source_offset >= begin
+                && (cursor->source_offset < end
+                    || (cursor->source_offset == end && node.include_source_end_boundary)))
+                result.cursor = result.text.size() + (cursor->source_offset - begin);
             if (!source_mappings || event.map_rule == SerializerMapRule::AtomicEndpoints) {
                 result.text.append(*event.source, begin, end - begin);
             } else {

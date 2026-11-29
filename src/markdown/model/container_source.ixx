@@ -3,6 +3,7 @@ export module folia.markdown.container_source;
 import std;
 import folia.markdown.ids;
 import folia.markdown.instrumentation;
+import folia.markdown.text_edit;
 
 export namespace folia {
 
@@ -54,7 +55,8 @@ struct ContainerSource {
         std::iota(indices->begin(), indices->end(), std::size_t{0});
         std::ranges::sort(*indices, {}, [this](std::size_t index) {
             record_container_prefix_probe();
-            return lines[index].anchor.owner_id.v;
+            const auto& anchor = lines[index].anchor;
+            return std::tuple{anchor.owner_id.v, anchor.part, anchor.offset};
         });
         owner_lookup_ = std::move(indices);
     }
@@ -62,11 +64,12 @@ struct ContainerSource {
     void invalidate_owner_lookup() { owner_lookup_.reset(); }
 
     template<class Visitor>
-    void visit_owner(NodeId owner, Visitor&& visitor) const {
+    void visit_owner(NodeId owner, Visitor&& visitor, std::optional<SourceRange> source_range = {}) const {
         if (lines.size() <= small_lookup_limit) {
             for (const auto& line : lines) {
                 record_container_prefix_probe();
-                if (line.anchor.owner_id == owner) visitor(line);
+                if (line.anchor.owner_id == owner && (!source_range
+                    || line.anchor.part != ContainerAnchorPart::Source || source_range->covers(line.anchor.offset))) visitor(line);
             }
             return;
         }
@@ -76,7 +79,25 @@ struct ContainerSource {
             return lines[index].anchor.owner_id.v;
         };
         const auto found = std::ranges::equal_range(*owner_lookup_, owner.v, {}, project);
-        for (const auto index : found) visitor(lines[index]);
+        if (!source_range) {
+            for (const auto index : found) visitor(lines[index]);
+            return;
+        }
+        // Source anchors are ordered before the owner's structural anchors.
+        // Keep the structural boundaries and visit only the requested lines.
+        const auto part = [this](std::size_t index) {
+            record_container_prefix_probe();
+            return lines[index].anchor.part;
+        };
+        const auto offset = [this](std::size_t index) {
+            record_container_prefix_probe();
+            return lines[index].anchor.offset;
+        };
+        const auto source_end = std::ranges::upper_bound(found, ContainerAnchorPart::Source, {}, part);
+        const auto begin = std::ranges::lower_bound(found.begin(), source_end, source_range->start, {}, offset);
+        const auto end = std::ranges::upper_bound(begin, source_end, source_range->end, {}, offset);
+        for (auto entry = begin; entry != end; ++entry) visitor(lines[*entry]);
+        for (auto entry = source_end; entry != found.end(); ++entry) visitor(lines[*entry]);
     }
 
 private:

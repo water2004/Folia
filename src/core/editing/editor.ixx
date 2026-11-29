@@ -650,6 +650,12 @@ public:
             return cmd.replacement && execute_document_replace_text(
                 cmd.replacement->range, cmd.text, cmd.replacement->selection_after);
         }
+        if (cmd.kind == CommandKind::ReplaceMarkdownAtCaret) {
+            auto transaction = replace_markdown_at_caret(document_, *rendered_selection_, cmd.source_to_replace, cmd.text);
+            if (!transaction) return false;
+            apply_document_transaction_(*transaction);
+            return true;
+        }
         if (cmd.kind == CommandKind::MoveLeft || cmd.kind == CommandKind::MoveRight
             || cmd.kind == CommandKind::MoveUp || cmd.kind == CommandKind::MoveDown
             || cmd.kind == CommandKind::MoveLineStart || cmd.kind == CommandKind::MoveLineEnd
@@ -872,6 +878,13 @@ private:
             }
             case CommandKind::InsertText:
                 handled=source.insert_text(command.text);break;
+            case CommandKind::ReplaceMarkdownAtCaret: {
+                const auto selection=source.selection();
+                if (!selection.is_caret() || !std::u32string_view(source.source()).substr(selection.active)
+                    .starts_with(command.source_to_replace)) return false;
+                handled=source.replace({selection.active, selection.active + command.source_to_replace.size()}, command.text);
+                break;
+            }
             case CommandKind::Paste: {
                 if (!command.paste_range) { handled=source.insert_text(command.text);break; }
                 const auto& span = *command.paste_range;
@@ -951,32 +964,19 @@ private:
         auto patch=view.editor.take_patch();
         if (!patch) return false;
         const auto selected_before=view.index.capture(patch->selection_before);
-        const auto allocation_before=document_.next_node_id;
-        auto applied=apply_source_document_patch(document_,view.index,view.editor.source(),*patch);
+        auto applied=apply_exact_source_document_patch(document_,view.index,view.editor.source(),*patch);
         if (!applied) {
             if (!view.editor.apply_projection_patch(*patch,false)) std::terminate();
-            document_.next_node_id=allocation_before;
             return false;
         }
-        const auto [first,last]=view.index.current_region(document_,applied->region);
-        auto projection=serialize_markdown_region_projection(document_,first,last);
-        const auto expected_end=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(applied->region.end)
-            +source_patch_delta(*patch));
-        const auto expected=std::u32string_view(view.editor.source()).substr(applied->region.begin,
-            expected_end-applied->region.begin);
-        if (projection.text!=expected) {
-            if (!apply_document_operations(document_,applied->transaction.operations,false)) std::terminate();
-            document_.revision=applied->transaction.revision_before;
-            document_.next_node_id=allocation_before;
-            if (!view.editor.apply_projection_patch(*patch,false)) std::terminate();
-            return false;
-        }
-        view.index.replace(applied->region,document_,projection,first,last);
+        const auto& edit=applied->edit;
+        const auto [first,last]=view.index.current_region(document_,edit.region);
+        view.index.replace(edit.region,document_,applied->projection,first,last);
         const auto selected_after=view.index.capture(patch->selection_after);
-        document_history_.push_source(applied->transaction,selected_before,selected_after);
-        last_document_change_=summarize_document_change(applied->transaction.operations,true,
-            applied->transaction.revision_before,applied->transaction.revision_after);
-        refresh_derived_from_document_(*last_document_change_,applied->transaction.operations);
+        document_history_.push_source(edit.transaction,selected_before,selected_after);
+        last_document_change_=summarize_document_change(edit.transaction.operations,true,
+            edit.transaction.revision_before,edit.transaction.revision_after);
+        refresh_derived_from_document_(*last_document_change_,edit.transaction.operations);
         editable_fallback_ = document_editable_fallback(document_);
         return true;
     }

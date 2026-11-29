@@ -98,9 +98,20 @@ class SourceProjectionIndex {
 public:
     const std::vector<SourceProjectionBlock>& blocks() const { return blocks_; }
     std::size_t size() const { return size_; }
+    std::size_t first_block() const { return first_block_; }
+    std::size_t end_block() const { return first_block_ + blocks_.size(); }
+    const SourceProjectionBlock& block(std::size_t index) const { return blocks_[index - first_block_]; }
 
     void reset(const EditorDocument& document,const SerializedMarkdownProjection& projection) {
-        blocks_=source_projection_detail::blocks(document,projection,0,document.root.children.size(),0);
+        reset_window(document, projection, 0, document.root.children.size());
+    }
+
+    void reset_window(const EditorDocument& document,const SerializedMarkdownProjection& projection,
+        std::size_t first, std::size_t last) {
+        first_block_=first;
+        preceding_=first ? document.root.children[first-1].id : NodeId{};
+        following_=last<document.root.children.size() ? document.root.children[last].id : NodeId{};
+        blocks_=source_projection_detail::blocks(document,projection,first,last,0);
         size_=projection.text.size();
         owner_roots_.clear();
         for (const auto& block:blocks_) index_owners(block);
@@ -110,13 +121,13 @@ public:
     std::size_t block_at(std::size_t offset) const {
         if (blocks_.empty()) throw std::logic_error("source view has no block");
         const auto next=std::ranges::upper_bound(blocks_,offset,{},&SourceProjectionBlock::begin);
-        return next==blocks_.begin() ? 0 : static_cast<std::size_t>(next-blocks_.begin()-1);
+        return first_block_ + (next==blocks_.begin() ? 0 : static_cast<std::size_t>(next-blocks_.begin()-1));
     }
 
     SourceProjectionRegion region(std::size_t first,std::size_t last) const {
-        if (first>=last || last>blocks_.size()) throw std::out_of_range("source projection region");
-        return {first,last,blocks_[first].begin,last==blocks_.size() ? size_ : blocks_[last-1].end,
-            first ? blocks_[first-1].id : NodeId{},last<blocks_.size() ? blocks_[last].id : NodeId{}};
+        if (first<first_block_ || first>=last || last>end_block()) throw std::out_of_range("source projection region");
+        return {first,last,block(first).begin,last==end_block() ? size_ : block(last-1).end,
+            first>first_block_ ? block(first-1).id : preceding_,last<end_block() ? block(last).id : following_};
     }
 
     std::pair<std::size_t,std::size_t> current_region(
@@ -149,7 +160,7 @@ public:
     }
 
     SourceViewAnchor anchor(std::size_t offset,TextAffinity affinity) const {
-        const auto& block=blocks_[block_at(offset)];
+        const auto& block=this->block(block_at(offset));
         return {block.id,static_cast<std::ptrdiff_t>(offset)-static_cast<std::ptrdiff_t>(block.begin),affinity};
     }
 
@@ -181,7 +192,7 @@ public:
     }
 
     TextPosition position(const EditorDocument& document,std::size_t offset,TextAffinity affinity) const {
-        const auto& block=blocks_[block_at(offset)];
+        const auto& block=this->block(block_at(offset));
         const auto local=offset>block.begin ? offset-block.begin : 0;
         return source_projection_detail::valid_position(document,
             source_projection_detail::owner_position(block.owners,local,affinity));
@@ -190,6 +201,8 @@ public:
 private:
     std::vector<SourceProjectionBlock> blocks_;
     std::size_t size_=0;
+    std::size_t first_block_=0;
+    NodeId preceding_{}, following_{};
     std::unordered_map<std::uint64_t,NodeId> owner_roots_;
     std::unordered_map<std::uint64_t,std::size_t> root_positions_;
     void index_owners(const SourceProjectionBlock& block) {

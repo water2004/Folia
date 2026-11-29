@@ -11,6 +11,7 @@ import folia.markdown.document_text;
 import folia.markdown.document;
 import folia.markdown.ids;
 import folia.markdown.instrumentation;
+import folia.markdown.text_edit;
 import folia.markdown.serializer_writer;
 import folia.markdown.utf;
 
@@ -41,6 +42,7 @@ inline std::u32string serializer_html_escape_attribute(std::u32string_view value
 
 class SerializerActionVisitor {
 public:
+    explicit SerializerActionVisitor(SerializerSlice const* slice = nullptr) : slice_(slice), writer_(slice) {}
     SerializerEventWriter& writer() noexcept { return writer_; }
 
     void serialize(BlockVec const& blocks, std::size_t begin=0,
@@ -88,15 +90,25 @@ private:
 
     void push(Action action) { actions_.push_back(std::move(action)); }
 
+    SourceRange child_range(BlockVec const& blocks, std::size_t begin, std::size_t end) const {
+        end = (std::min)(end, blocks.size());
+        begin = (std::min)(begin, end);
+        if (!slice_) return {begin, end};
+        const auto found = slice_->branches.find(&blocks);
+        if (found == slice_->branches.end()) return {begin, begin};
+        const auto first = (std::clamp)(found->second.start, begin, end);
+        return {first, (std::clamp)(found->second.end, first, end)};
+    }
+
     void push_blocks(BlockVec const& blocks, std::size_t begin, std::size_t end,
         bool html_semantic, bool header_cell, bool emit_block_anchors,
         bool list_item_children = false) {
         Action action;
         action.kind = ActionKind::VisitBlocks;
         action.blocks = &blocks;
-        action.begin = begin;
-        action.end = (std::min)(end, blocks.size());
-        action.index = (std::min)(begin, action.end);
+        const auto range = child_range(blocks, begin, end);
+        action.index = action.begin = range.start;
+        action.end = range.end;
         action.html_semantic = html_semantic;
         action.header_cell = header_cell;
         action.emit_block_anchors = emit_block_anchors;
@@ -219,14 +231,15 @@ private:
     }
 
     void schedule_list(BlockNode const& list) {
-        for (std::size_t reverse = list.children.size(); reverse > 0; --reverse) {
+        const auto range = child_range(list.children, 0, list.children.size());
+        for (std::size_t reverse = range.end; reverse > range.start; --reverse) {
             const auto index = reverse - 1;
             Action item;
             item.kind = ActionKind::EnterListItem;
             item.block = &list.children[index];
             item.text = list_marker(list, list.children[index], index);
             push(std::move(item));
-            if (index > 0) {
+            if (index > range.start) {
                 Action separator;
                 separator.kind = ActionKind::SiblingSeparator;
                 separator.previous_owner = list.children[index - 1].id;
@@ -241,6 +254,7 @@ private:
 
     void continue_table_rows(BlockNode const& table, std::size_t index) {
         const auto& special = table.table_special();
+        const auto range = child_range(table.children, 0, table.children.size());
         if (index == 1) {
             if (special.table_internal_line_endings.size() == table.children.size()) {
                 writer_.generated_span(special.table_internal_line_endings[0]);
@@ -261,8 +275,8 @@ private:
                 writer_.generated_owned(std::move(separator));
             }
         }
-        if (index >= table.children.size()) {
-            if (special.metadata) {
+        if (index >= range.end) {
+            if (range.end == table.children.size() && special.metadata) {
                 writer_.generated_span(special.metadata->separator);
                 writer_.generated_span(special.metadata->source);
             }
@@ -336,7 +350,7 @@ private:
     void emit_html_envelope(BlockNode const& block) {
         const auto& html = block.html_special();
         if (html.source.empty()) return;
-        if (!html_structure_is_original(block)) {
+        if ((slice_ && html.source.size() > slice_->source_budget) || !html_structure_is_original(block)) {
             push_block(block, true, false, false);
             return;
         }
@@ -494,18 +508,22 @@ private:
     }
 
     void emit_table_row(BlockNode const& row) {
+        const auto range = child_range(row.children, 0, row.children.size());
         const auto& syntax = row.table_special().row_syntax;
-        if (syntax && row_syntax_matches(row, *syntax)) {
-            for (std::size_t index = 0; index < syntax->cell_owners.size(); ++index) {
+        if (syntax && row_syntax_matches(row, *syntax)
+            && (!slice_ || range.end <= syntax->cell_owners.size())) {
+            const auto end = (std::min)(range.end, syntax->cell_owners.size());
+            for (std::size_t index = range.start; index < end; ++index) {
                 writer_.generated_span(syntax->gaps[index]);
                 const auto& cell = row.children[index];
                 writer_.source_span(cell.id, cell.inline_content().source);
             }
-            writer_.generated_span(syntax->gaps.back());
+            writer_.generated_span(syntax->gaps[end]);
             return;
         }
         writer_.generated_span(U"|");
-        for (const auto& cell : row.children) {
+        for (std::size_t index = range.start; index < range.end; ++index) {
+            const auto& cell = row.children[index];
             writer_.generated_span(U" ");
             writer_.source_span(cell.id, cell.inline_content().source);
             writer_.generated_span(U" |");
@@ -576,19 +594,21 @@ private:
             case BK::CodeBlock:
             case BK::MathBlock:
                 writer_.source_span(block.id, block.block_source.source()); return;
-            case BK::Table:
-                if (!block.children.empty()) {
+            case BK::Table: {
+                const auto range = child_range(block.children, 0, block.children.size());
+                if (!range.empty()) {
                     Action tail;
                     tail.kind = ActionKind::ContinueTableRows;
                     tail.block = &block;
-                    tail.index = 1;
+                    tail.index = range.start + 1;
                     push(std::move(tail));
                     Action row;
                     row.kind = ActionKind::EmitTableRow;
-                    row.block = &block.children.front();
+                    row.block = &block.children[range.start];
                     push(std::move(row));
                 }
                 return;
+            }
             case BK::TableRow:
                 emit_table_row(block); return;
             case BK::TableCell:
@@ -702,6 +722,7 @@ private:
         }
     }
 
+    SerializerSlice const* slice_;
     SerializerEventWriter writer_;
     std::vector<Action> actions_;
     ContainerSource no_container_prefixes_;
