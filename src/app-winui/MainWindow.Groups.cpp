@@ -101,6 +101,15 @@ namespace winrt::Folia::implementation {
         OtherSourceMode().Click(WindowEvent([this](auto const&, auto const&) {
             if (FocusOtherGroup() && HasActiveEditor()) ToggleSourceMode();
         }));
+        auto settingsHost = SettingsViewHost();
+        settingsHost.AddHandler(UIElement::PointerPressedEvent(), box_value(Input::PointerEventHandler(
+            WindowEvent([this](auto const& sender, Input::PointerRoutedEventArgs const& args) {
+                if (!SettingsActive() && args.GetCurrentPoint(sender.template as<UIElement>()).Properties().IsLeftButtonPressed())
+                    FocusOtherGroup();
+            }))), true);
+        settingsHost.GotFocus(WindowEvent([this](auto const&, auto const&) {
+            if (!SettingsActive()) FocusOtherGroup();
+        }));
         OtherDocumentViewport().PointerPressed(WindowEvent([this](auto const&, Input::PointerRoutedEventArgs const& args) {
             auto properties = args.GetCurrentPoint(OtherDocumentViewport()).Properties();
             for (auto node = args.OriginalSource().try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
@@ -200,8 +209,11 @@ namespace winrt::Folia::implementation {
         // The title and reading grids share their origin and divider tracks.
         SetColumns(ReadingMotionFrame(), left, gap, split);
         SetColumns(TabGroups(), left, gap, split);
-        Grid::SetColumn(ReadingCard(), activeRight ? 2 : 0);
+        const auto activeColumn = activeRight ? 2 : 0;
+        Grid::SetColumn(ReadingCard(), activeColumn);
+        Grid::SetColumn(WorkspaceNotifications(), activeColumn);
         Grid::SetColumn(OtherReadingCard(), activeRight ? 0 : 2);
+        UpdateSettingsPlacement();
         RightTabViewport().Visibility(visible);
         OtherReadingCard().Visibility(visible);
         EditorGroupSplitter().Visibility(visible);
@@ -264,10 +276,6 @@ namespace winrt::Folia::implementation {
         auto document = view ? workspaceDocuments.Find(view->document) : nullptr;
         if (!document || !OtherEditorSurface().IsLoaded()) return;
         const bool settings = document->kind == WorkspaceTabKind::Settings;
-        if (settings || !SettingsActive()) {
-            PlaceSettingsView(!settings);
-            SettingsViewHost().Visibility(settings ? Visibility::Visible : Visibility::Collapsed);
-        }
         const bool image = document->kind == WorkspaceTabKind::Image;
         auto name = document->kind == WorkspaceTabKind::Chat ? to_hstring(document->chatTitle)
             : settings ? Localize(L"Settings") : document->path.empty()

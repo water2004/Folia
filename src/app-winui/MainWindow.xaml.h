@@ -201,7 +201,7 @@ namespace winrt::Folia::implementation
         void OpenSettingsTab();
         void ReturnToDocumentTab();
         void ShowSettingsPage(bool enabled);
-        void PlaceSettingsView(bool active);
+        void UpdateSettingsPlacement();
         void SetDocumentCommandsVisible(bool visible);
         std::optional<winrt::hstring> ApplySettings(winrt::Folia::AppSettings const& settings);
         void UpdateMediaSettings(winrt::Folia::MediaDisplaySettings const& settings);

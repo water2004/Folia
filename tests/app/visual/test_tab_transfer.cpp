@@ -756,12 +756,30 @@ namespace {
             auto previous = groups.Selected(EditorGroup::Right);
             auto settings = Access::About(window);
             auto settingsView = groups.Selected(EditorGroup::Right);
-            Access::SelectView(window, groups.Selected(EditorGroup::Left));
-            auto peer = root.FindName(L"OtherDocumentViewport");
-            Pump([&] { return settings.Parent() == peer && settings.Visibility() == Visibility::Visible; });
-            expect(!settings.IsHitTestVisible());
-            Access::SelectView(window, settingsView);
-            expect(settings.Parent() == root.FindName(L"WorkspaceHost") && settings.IsHitTestVisible());
+            auto frame = root.FindName(L"ReadingMotionFrame").as<FrameworkElement>();
+            auto content = settings.Content();
+            Pump([&] { return settings.IsLoaded() && settings.ActualWidth() > 100.; });
+            auto origin = settings.TransformToVisual(frame).TransformPoint({0, 0});
+            int reloads = 0;
+            auto loaded = settings.Loaded(winrt::auto_revoke, [&](auto const&, auto const&) { ++reloads; });
+            auto unloaded = settings.Unloaded(winrt::auto_revoke, [&](auto const&, auto const&) { ++reloads; });
+            {
+                app_tests::MouseInput input(window);
+                for (int repeat = 0; repeat < 2; ++repeat) {
+                    auto left = root.FindName(L"OtherEditorSurface").as<FrameworkElement>();
+                    input.Move(left, {24, 64});
+                    input.Click();
+                    Pump([&] { return groups.ActiveGroup() == EditorGroup::Left; });
+                    expect(settings.Parent() == frame && Controls::Grid::GetColumn(settings) == 2);
+                    expect(settings.Content() == content && settings.Visibility() == Visibility::Visible && settings.IsHitTestVisible());
+                    input.Move(settings, {8, static_cast<float>(settings.ActualHeight() - 12)});
+                    input.Click();
+                    Pump([&] { return groups.ActiveGroup() == EditorGroup::Right; });
+                    expect(groups.Selected(EditorGroup::Right) == settingsView);
+                    expect(settings.TransformToVisual(frame).TransformPoint({0, 0}) == origin);
+                }
+            }
+            expect(reloads == 0_i);
             Access::SelectView(window, previous);
             Access::SelectView(window, settingsView);
             Access::CloseView(window, previous);

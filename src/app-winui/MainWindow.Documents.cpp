@@ -143,12 +143,14 @@ namespace winrt::Folia::implementation {
         if (previous->editor) lastEditorDocument = previous->id;
         const bool enteringSettings = document->kind == WorkspaceTabKind::Settings;
         const bool leavingSettings = previous->kind == WorkspaceTabKind::Settings;
+        const bool settingsWereVisible = SettingsViewHost().Visibility() == Visibility::Visible;
         if (enteringSettings) previousDocumentTab = previous->id;
         workspaceDocuments.Activate(document->id);
         editorGroups.Select(view);
         presentedEditorView = view;
         UpdateEditorGroupLayout();
         if (enteringSettings || leavingSettings) ShowSettingsPage(enteringSettings);
+        if (enteringSettings && !settingsWereVisible) settingsView->Focus();
         UpdateAgentChatPages();
         UpdateWorkspaceContent();
         ExternalChangeInfoBar().IsOpen(false);

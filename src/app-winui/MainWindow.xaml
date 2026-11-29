@@ -500,25 +500,9 @@
                     </StackPanel>
                 </Grid>
                 </Grid>
-            <ContentControl x:Name="SettingsViewHost" Visibility="Collapsed"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         </Grid>
         </Grid>
         </Grid>
-        <ScrollViewer x:Name="WorkspaceNotifications" Canvas.ZIndex="3"
-                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12" MaxWidth="420"
-                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto" IsTabStop="False">
-            <StackPanel Spacing="6">
-                <InfoBar x:Name="ExternalChangeInfoBar" Severity="Warning" IsClosable="False">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="ReloadExternalButton" Content="Reload"/>
-                        <Button x:Name="KeepLocalButton" Content="Keep local changes"/>
-                    </StackPanel>
-                </InfoBar>
-                <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True"/>
-            </StackPanel>
-        </ScrollViewer>
         </Grid>
         <Grid x:Name="OtherReadingCard" Grid.Column="2" CornerRadius="9" Visibility="Collapsed">
             <SystemBackdropElement x:Name="OtherReadingBackdrop" IsHitTestVisible="False" CornerRadius="9" Visibility="Collapsed"/>
@@ -554,6 +538,22 @@
                 </Grid>
             </Grid>
         </Grid>
+        <ContentControl x:Name="SettingsViewHost" Visibility="Collapsed" Background="Transparent"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <ScrollViewer x:Name="WorkspaceNotifications" Canvas.ZIndex="3"
+                      HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12" MaxWidth="420"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto" IsTabStop="False">
+            <StackPanel Spacing="6">
+                <InfoBar x:Name="ExternalChangeInfoBar" Severity="Warning" IsClosable="False">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="ReloadExternalButton" Content="Reload"/>
+                        <Button x:Name="KeepLocalButton" Content="Keep local changes"/>
+                    </StackPanel>
+                </InfoBar>
+                <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True"/>
+            </StackPanel>
+        </ScrollViewer>
         <Thumb x:Name="EditorGroupSplitter" Grid.Column="1" Visibility="Collapsed" IsTabStop="True">
             <Thumb.Template>
                 <ControlTemplate TargetType="Thumb">
