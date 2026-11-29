@@ -247,9 +247,26 @@ Prompt make_prompt(Context const& context, PromptSettings const& settings, Budge
     const auto multiline = request_multiline(context);
     auto instructions = expand_instructions(settings.instructions, settings.policies[level],
         std::to_string(std::min(budget.proposal_characters, std::size_t{512})));
-    instructions += multiline
-        ? "\nFor this request, continue the nearest Markdown unit. It may span multiple source lines."
-        : "\nFor this request, continue the current source line only.";
+    auto const& structure = context.structure;
+    if (structure.block == Block::Math) {
+        instructions += structure.inline_only
+            ? "\nThe cursor is inside an inline formula. Return only the LaTeX continuation on this line."
+            : "\nThe cursor is inside a display formula. Return only the LaTeX continuation of its body.";
+        if (!structure.inline_only && !multiline) instructions += " Stay on the current source line.";
+        instructions += " Use surrounding prose for notation only. Put any formula annotations in TeX text commands."
+            " Leave the opening delimiter in place. Stop at the end of this formula.";
+        if (structure.closing_present) {
+            instructions += " The closing delimiter is already in the document. Stop before it.";
+        } else if (!structure.closing.empty()) {
+            instructions += structure.inline_only ? " When needed, close the expression with "
+                : " When needed, close the display on a separate line with ";
+            instructions += encode(structure.closing) + ".";
+        }
+    } else {
+        instructions += multiline
+            ? "\nFor this request, continue the nearest Markdown unit. It may span multiple source lines."
+            : "\nFor this request, continue the current source line only.";
+    }
     if (context.at_opening_line_end())
         instructions += "\nStart the fenced block body on a new source line.";
     const auto stable = std::min(context.stable_prefix_bytes, context.prefix.size());

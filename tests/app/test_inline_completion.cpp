@@ -55,6 +55,62 @@ struct Fixture {
     bool Wait() { return Pump([&] { return controller->Active() || !error.empty(); }); }
 };
 suite inline_completion_tests = [] {
+    "completion keeps both editor views inside an existing display formula"_test = [] {
+        for (bool sourceMode : {false, true}) {
+            for (bool useful : {false, true}) {
+                Fixture f(useful ? U"x^2+1\n\\]\n\nUnrequested prose."
+                    : U"接下来计算 \\(x\\) 的平方，得到\n\\[\nx^2+1\n\\]");
+                f.session.SetText(L"Consider the expression.\n\n\\[\n\n\\]\n\nKeep this paragraph.");
+                if (sourceMode) expect(fatal(f.session.EnterSourceMode()));
+                auto const& blocks = f.session.RenderModel().blocks;
+                auto opening = std::ranges::find_if(blocks, [&](auto const& block) {
+                    auto text = f.session.EditableSource(block.source_span.container_id);
+                    return text && text->starts_with(U"\\[");
+                });
+                expect(fatal(opening != blocks.end()));
+                const auto caret = sourceMode
+                    ? folia::TextPosition{std::next(opening)->source_span.container_id, 0}
+                    : folia::TextPosition{opening->source_span.container_id, 3};
+                f.session.SetSelection(folia::TextSelection::caret(caret));
+                f.controller->Cancel();
+
+                f.Type(U" ");
+                const auto before = f.session.TextUtf8();
+                const auto context = f.session.CaptureCompletionContext();
+                expect(fatal(context.has_value()));
+                expect(context->structure.block == folia::completion::Block::Math);
+                expect(context->structure.empty_body && context->structure.closing_present);
+                expect(context->structure.closing == U"\\]");
+                expect(context->prefix.ends_with("\\[\n ") && context->suffix.starts_with("\\]"));
+                expect(Pump([&] { return !f.states.empty() && f.states.back() ==
+                    (useful ? CompletionState::Ready : CompletionState::Empty); }));
+                if (useful) {
+                    expect(fatal(f.controller->Accept(false)));
+                    expect(!f.controller->Active());
+                    expect(f.session.TextUtf8().find("\\[\n x^2+1\n\\]\n\nKeep this paragraph.") != std::string::npos);
+                    f.controller->Cancel();
+                    expect(f.Execute({.kind = folia::CommandKind::Undo}));
+                }
+                expect(!f.controller->Active() && f.session.TextUtf8() == before);
+            }
+        }
+    };
+    "completion uses the inline formula slot inside a heading"_test = [] {
+        for (bool sourceMode : {false, true}) {
+            EditorSession session;
+            session.SetText(L"# The value of $x$");
+            if (sourceMode) expect(fatal(session.EnterSourceMode()));
+            auto owner = session.Selection().active.container_id;
+            auto source = session.EditableSource(owner);
+            expect(fatal(source.has_value() && source->ends_with(U"$x$")));
+            session.SetSelection(folia::TextSelection::caret({owner, source->size() - 1}));
+            auto context = session.CaptureCompletionContext();
+            expect(fatal(context.has_value()));
+            expect(context->structure.block == folia::completion::Block::Math);
+            expect(context->structure.inline_only && context->structure.closing_present);
+            expect(context->line_tail == U"$");
+        }
+    };
     "completion acceptance continues a typed display fence and keeps following prose outside math"_test = [] {
         for (auto prefix : {L"", L"> ", L"- "}) {
             Fixture f(U"\n\\widehat{Q}_{zz}=\n\\begin{pmatrix}\nq_{11}&0\\\\\n0&q_{00}\n\\end{pmatrix}\n$$\n\nFollowing paragraph.");

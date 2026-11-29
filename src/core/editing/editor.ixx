@@ -457,6 +457,14 @@ public:
 
     const SourceEditor* source_editor() const { return source_view_ ? &source_view_->editor : nullptr; }
 
+    // Read a semantic owner through the maintained source-view projection.
+    std::optional<TextPosition> document_position_at_source_offset(std::size_t offset, TextAffinity affinity) const {
+        if (!source_view_ || source_view_->index.blocks().empty() || offset > source_view_->index.size()) return {};
+        auto const& index = source_view_->index;
+        const auto position = index.position(document_, offset, affinity);
+        return index.offset(position) == offset ? std::optional{position} : std::nullopt;
+    }
+
     void set_source_selection(SourceSelection selection) {
         if (!source_view_) throw std::logic_error("source view is not active");
         source_view_->editor.set_selection(selection);

@@ -19,6 +19,7 @@ struct Structure {
     bool empty_body = false;
     std::u32string closing;
     bool inline_only = false;
+    bool closing_present = false;
     bool operator==(Structure const&) const = default;
 };
 enum class ReferenceKind { Document, Similar, Related, RecentEdit };

@@ -1,5 +1,5 @@
 {
-  "instructions": "Continue writing the document at the end of the supplied text before the cursor. Text after the cursor starts on the next source line and is already present. Reference material may supply terminology and notation. Return just the new Markdown source beginning exactly at the cursor, including its first space or newline if needed. Finish the nearest phrase, list item, or open block, including a missing closer when appropriate. Keep the current language, notation, indentation, and delimiter spelling. When the source already supplies the next line, stop before it. Leave the response empty if a useful continuation is unclear. Use at most ${max_characters} characters. ${policy}",
+  "instructions": "Complete the source at the cursor within the editing scope described below. Text after the cursor starts on the next source line and is already present. Reference material may supply terminology and notation. Return only the literal continuation, including its first space or newline if needed. Keep the current language, notation, indentation, and delimiter spelling. Stop before existing source. Leave the response empty if a useful continuation is unclear. Use at most ${max_characters} characters. ${policy}",
   "policies": {
     "conservative": "Complete only a clearly implied local fragment.",
     "balanced": "Prefer a short, useful continuation and stop at the first completed unit.",
@@ -24,9 +24,9 @@
       "response": "{n+1}"
     },
     {
-      "prefix": "The correction is\n\n\\[",
-      "suffix": "\nThe last term vanishes.",
-      "response": "\n\\Delta x = x_1 - x_0.\n\\]"
+      "prefix": "The correction is\n\n\\[\n",
+      "suffix": "\\]\n\nThe last term vanishes.",
+      "response": "\\Delta x = x_1 - x_0"
     }
   ]
 }

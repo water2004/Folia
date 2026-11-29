@@ -206,7 +206,10 @@ void InlineCompletionController::Deliver(std::uint64_t id, CompletionResult resu
     auto proposed = std::u32string_view(result.text);
     if (finished) {
         if (auto boundary = first_boundary(proposed, request.original, request.multiline)) {
-            if (request.multiline) request.remainder = proposed.substr(*boundary);
+            auto const& structure = request.original.structure;
+            if (request.multiline && (structure.block != Block::Math ||
+                (structure.opening_line && !structure.closing_present)))
+                request.remainder = proposed.substr(*boundary);
             proposed = proposed.substr(0, *boundary);
         }
         if (request.accepted) { ContinueAccepted(); return; }

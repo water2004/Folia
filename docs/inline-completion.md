@@ -115,6 +115,13 @@ the next line. The preview uses existing native diff and selection logic. A
 proposal is applied through the original semantic paste transaction so source
 and rich editing share the same undo contract.
 
+The source and rich views resolve formula scope from the same document tree.
+An inline formula requests LaTeX on the current line. A display formula asks
+for its body and identifies whether the document already owns the closer.
+Reply processing discards new outer wrappers and stops at an existing closer,
+keeping later prose outside the proposal. TeX groups can contain text and
+inline expressions.
+
 The first completed line or Markdown unit can be published from the stream.
 In multiline mode, further units in the same response can be offered after
 acceptance. A cached or pending result can be reused when typed text agrees with

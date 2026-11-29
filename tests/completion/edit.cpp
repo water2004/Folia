@@ -37,7 +37,8 @@ suite completion_edit_tests = [] {
             expect(fatal(edit.has_value()));
             expect(edit->before.empty() && edit->after == U"value");
         }
-        auto tex = capture(U"$\\frac{}{}$", 7, {}, {}, {}, "\n", {.block = Block::Math, .inline_only = true});
+        auto tex = capture(U"$\\frac{}{}$", 7, {}, {}, {}, "\n",
+            {.block = Block::Math, .closing = U"$", .inline_only = true, .closing_present = true});
         auto edit = make_edit(U"a}{b}$", tex);
         expect(edit && edit->before == U"}{" && edit->after == U"a}{b");
         expect(make_edit(U"", context)->empty());
@@ -90,6 +91,32 @@ suite completion_edit_tests = [] {
             expect(make_edit(U"\nbody", context)->after == U"\nbody");
             expect(!make_edit(U"body", context, {.proposal_characters = 4}));
         }
+    };
+
+    "completion scopes LaTeX replies to the formula and preserves its own closer"_test = [] {
+        auto math = capture(U"The previous result.\n\n\\[\n\n\\]\n\nThe next paragraph.", 25, {}, {}, {}, "\n",
+            {.block = Block::Math, .empty_body = true, .closing = U"\\]", .closing_present = true});
+        expect(math.prefix.ends_with("\\[\n"));
+        expect(math.suffix.starts_with("\\]"));
+        auto prompt = completion_tests::MakePrompt(math);
+        expect(prompt.multiline);
+        expect(prompt.instructions.contains("only the LaTeX continuation of its body"));
+        expect(prompt.instructions.contains("closing delimiter is already in the document"));
+
+        auto wrapper = make_edit(U"根据 \u03b1 的定义，写出 \\(x\\) 的值\n\\[\nx^2\n\\]", math);
+        expect(wrapper && wrapper->empty());
+        auto fenced = make_edit(U"```latex\nx^2\n```", math);
+        expect(fenced && fenced->empty());
+        auto body = make_edit(U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2\n\\]\n普通正文", math);
+        expect(body && body->after == U"x^2\\text{，其中 $x>0$}\\\\[4pt]\ny^2");
+        auto copied = make_edit(U"\\]", math);
+        expect(copied && copied->empty());
+
+        auto unclosed = capture(U"\\[", 2, {}, {}, {}, "\n",
+            {.block = Block::Math, .opening_line = true, .closing = U"\\]"});
+        expect(completion_tests::MakePrompt(unclosed).instructions.contains("close the display on a separate line with \\]"));
+        auto completed = make_edit(U"\nx^2\n\\]\n\nThe next paragraph.", unclosed);
+        expect(completed && completed->after == U"\nx^2\n\\]");
     };
 
     "completion preserves recent and related chunks within the input budget"_test = [] {
