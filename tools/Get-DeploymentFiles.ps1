@@ -28,6 +28,7 @@ function Get-DeploymentFiles {
     $rootPrefix = $resolvedRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
     $assetPrefix = [System.IO.Path]::Combine($resolvedRoot, 'Assets') + [System.IO.Path]::DirectorySeparatorChar
     $buildOnlyExtensions = @('.exp', '.ilk', '.iobj', '.ipdb', '.lib', '.pdb')
+    $programExecutables = @('Folia.exe', 'RestartAgent.exe')
 
     $files = if ($Kind -eq 'Asset') {
         $manifest = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/app-winui/DeploymentAssets.props') -Raw)
@@ -51,7 +52,7 @@ function Get-DeploymentFiles {
                 if ($_.FullName.StartsWith($assetPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { return }
                 if ($relative.StartsWith('build/', [System.StringComparison]::OrdinalIgnoreCase)) { return }
                 if ($buildOnlyExtensions -contains $_.Extension.ToLowerInvariant()) { return }
-                if ($relative -in @('FoliaMathWorkerProbe.exe', 'FoliaMathLayoutProbe.exe')) { return }
+                if ($_.Extension -eq '.exe' -and $relative -notin $programExecutables) { return }
                 $topDirectory = $relative.Split('/')[0]
                 if ($relative.Contains('/') -and (Test-CultureDirectory -Name $topDirectory) -and
                     -not $programLanguageLookup.Contains($topDirectory)) { return }

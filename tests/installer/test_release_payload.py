@@ -55,6 +55,11 @@ def verify(msi, portable, extra_paths):
         names = {entry.filename for entry in entries}
         if len(entries) != len(names) or names != installed.keys():
             raise ValueError(f"Package inventories differ or contain duplicates: {sorted(names ^ installed.keys())}")
+        unexpected_executables = {name for name in names if name.lower().endswith(".exe")} - {
+            "Folia.exe", "RestartAgent.exe",
+        }
+        if unexpected_executables:
+            raise ValueError(f"Unexpected executables in release packages: {sorted(unexpected_executables)}")
         if not {"Folia.exe", "folia_svg_normalizer.dll", "FoliaNativeMermaid.dll"} <= names:
             raise ValueError("Missing application or native renderer")
         # The exe encodes the installation layout. WinUI builds its metadata and
