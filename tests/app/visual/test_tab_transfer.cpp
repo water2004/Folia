@@ -175,7 +175,7 @@ namespace winrt::Folia::implementation {
         static void Hover(Microsoft::UI::Xaml::Window const& window, Windows::Foundation::Point point) {
             Impl(window)->documentTools.OnPointer(point);
         }
-        static void Progress(Microsoft::UI::Xaml::Window const& window, bool active, double value) {
+        static void Progress(Microsoft::UI::Xaml::Window const& window, bool active, std::optional<double> value) {
             Impl(window)->SetOperationProgress(active, value, active);
             Impl(window)->UpdateLoadingState();
         }
@@ -1614,11 +1614,19 @@ namespace {
             auto root = current.window.Content().as<FrameworkElement>();
             auto panel = root.FindName(L"OperationPanel").as<FrameworkElement>();
             auto ring = root.FindName(L"OperationRing").as<Controls::ProgressRing>();
+            auto percent = root.FindName(L"OperationPercent").as<Controls::TextBlock>();
+            auto fileRing = root.FindName(L"FileOperationProgress").as<Controls::ProgressRing>();
+            expect(ring.Style() == fileRing.Style());
+            expect(!fileRing.IsActive());
+            Access::Progress(current.window, true, std::nullopt);
+            expect(panel.Visibility() == Visibility::Visible);
+            expect(ring.IsIndeterminate() && ring.IsActive());
+            expect(percent.Text().empty());
             Access::Progress(current.window, true, .41);
             expect(panel.Visibility() == Visibility::Visible);
             expect(ring.Value() == 41.);
             expect(!ring.IsIndeterminate() && ring.IsActive());
-            expect(root.FindName(L"OperationPercent").as<Controls::TextBlock>().Text() == L"41%");
+            expect(percent.Text() == L"41%");
             expect(root.FindName(L"CancelOperationButton").as<Controls::Button>().Visibility() == Visibility::Visible);
             Access::Progress(current.window, false, 0.);
             expect(panel.Visibility() == Visibility::Collapsed);

@@ -5,6 +5,7 @@
 #include "localization/Localization.h"
 #include "windows/completion/CompletionHttpTransport.h"
 #include "completion/CompletionWorkspaceContext.h"
+#include "ui/ControlHelpers.h"
 
 namespace winrt::Folia::implementation {
 namespace {
@@ -69,9 +70,7 @@ void MainWindow::UpdateCompletionStatus(winrt::Folia::CompletionState state, std
     using Microsoft::UI::Xaml::Visibility;
     LatexSuggestionHint().Text(Localize(state == CompletionState::Ready
         ? L"LatexSuggestionHintWithAI" : L"LatexSuggestionHint"));
-    auto busy = state == CompletionState::Requesting;
-    CompletionProgressRing().IsActive(busy);
-    CompletionProgressRing().Visibility(busy ? Visibility::Visible : Visibility::Collapsed);
+    ui::SetProgressRingVisible(CompletionProgressRing(), state == CompletionState::Requesting);
     CompletionStatusPanel().Visibility(state == CompletionState::Idle ? Visibility::Collapsed : Visibility::Visible);
     auto key = state == CompletionState::Requesting ? L"AIRequesting"
         : state == CompletionState::Ready ? L"AIReady"

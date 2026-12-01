@@ -296,6 +296,7 @@
     <Page Include="workspace\FolderExplorer.xaml"><SubType>Designer</SubType></Page>
     <Page Include="workspace\WorkspaceChrome.xaml" />
     <Page Include="ui\TextLayoutChrome.xaml" />
+    <Page Include="ui\ProgressChrome.xaml" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\markdown\markdown.ixx">

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #include "localization/Localization.h"
+#include "ui/ControlHelpers.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -28,8 +29,7 @@ namespace winrt::Folia::implementation {
         imagePreviewLoad = nullptr;
         ImagePreviewViewer().ChangeView(0.0, 0.0, 1.0f, true);
         WorkspaceImage().Source(nullptr);
-        ImagePreviewProgress().IsActive(false);
-        ImagePreviewProgress().Visibility(Visibility::Collapsed);
+        ui::SetProgressRingVisible(ImagePreviewProgress(), false);
         ImagePreviewMessage().Text(L"");
         ImageSizeText().Visibility(Visibility::Collapsed);
     }
@@ -39,8 +39,7 @@ namespace winrt::Folia::implementation {
         auto document = workspaceDocuments.Active();
         using Microsoft::UI::Xaml::Automation::AutomationProperties;
         AutomationProperties::SetName(WorkspaceImage(), winrt::hstring(document->path.filename().c_str()));
-        ImagePreviewProgress().Visibility(Visibility::Visible);
-        ImagePreviewProgress().IsActive(true);
+        ui::SetProgressRingVisible(ImagePreviewProgress(), true);
         ImagePreviewMessage().Text(Localize(L"ImagePreviewLoading"));
         imagePreviewLoad = DecodeImagePreview(document->path, imagePreviewGeneration);
     }
@@ -81,8 +80,7 @@ namespace winrt::Folia::implementation {
             WorkspaceImage().Source(nullptr);
             ImagePreviewMessage().Text(WorkspaceOpenError(RecentWorkspaceKind::File, path, error, L"ImagePreviewFailed"));
         }
-        ImagePreviewProgress().IsActive(false);
-        ImagePreviewProgress().Visibility(Visibility::Collapsed);
+        ui::SetProgressRingVisible(ImagePreviewProgress(), false);
         QueueOtherGroupRender();
     }
 

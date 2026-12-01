@@ -23,14 +23,6 @@
                        Foreground="{ThemeResource ToolTipForegroundBrush}"/>
         </Border>
     </DataTemplate>
-    <Style x:Key="ChatContextTrackStyle" TargetType="Border">
-        <Setter Property="Width" Value="14"/>
-        <Setter Property="Height" Value="14"/>
-        <Setter Property="CornerRadius" Value="7"/>
-        <Setter Property="BorderThickness" Value="1.5"/>
-        <Setter Property="BorderBrush" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
-        <Setter Property="Opacity" Value="0.40"/>
-    </Style>
     <Style x:Key="ChatComposerCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource ChatFloatingSurfaceBrush}"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>

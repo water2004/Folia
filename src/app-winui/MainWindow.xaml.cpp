@@ -3,6 +3,7 @@
 #include "App.xaml.h"
 #include "localization/Localization.h"
 #include "storage/AssetPaths.h"
+#include "ui/ControlHelpers.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
@@ -426,14 +427,10 @@ namespace winrt::Folia::implementation
         bool cancellable)
     {
         operationActive = active;
-        if (value) {
-            auto percent = static_cast<int>(std::lround(std::clamp(*value, 0.0, 1.0) * 100));
-            OperationRing().Value(percent);
-            OperationPercent().Text(winrt::to_hstring(percent) + L"%");
-        } else {
-            OperationPercent().Text(L"");
-            if (!active) OperationRing().Value(0);
-        }
+        auto ring = OperationRing();
+        ui::SetProgress(ring, active ? value : std::optional{0.});
+        OperationPercent().Text(active && value
+            ? winrt::to_hstring(static_cast<int>(std::lround(ring.Value()))) + L"%" : winrt::hstring{});
         CancelOperationButton().Visibility(active && cancellable
             ? Microsoft::UI::Xaml::Visibility::Visible
             : Microsoft::UI::Xaml::Visibility::Collapsed);

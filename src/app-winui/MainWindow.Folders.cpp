@@ -1,6 +1,7 @@
 #include "pch.h"
 import std;
 #include "MainWindow.xaml.h"
+#include "ui/ControlHelpers.h"
 #include "localization/Localization.h"
 #include "workspace/WorkspaceFileCoordinator.h"
 #include <winrt/Microsoft.Windows.Storage.Pickers.h>
@@ -124,12 +125,14 @@ namespace winrt::Folia::implementation {
         const auto label = std::wstring(action.kind == folia::platform::WorkspaceFileActionKind::Copy ? L"CopyingFile"
             : relocate ? L"MovingFile" : L"CreatingFile");
         FileOperationText().Text(LocalizeFormat(label.c_str(), {winrt::hstring(action.target.filename().c_str())}));
-        FileOperationProgress().IsIndeterminate(true);
+        ui::SetProgress(FileOperationProgress(), std::nullopt);
         auto timer = dispatcher.CreateTimer();
         timer.IsRepeating(false); timer.Interval(std::chrono::milliseconds(200));
         timer.Tick([weak = get_weak()](auto const&, auto const&) {
-            if (auto window = weak.get(); window && !window->windowClosed)
+            if (auto window = weak.get(); window && !window->windowClosed) {
                 window->FileOperationPanel().Visibility(Microsoft::UI::Xaml::Visibility::Visible);
+                window->FileOperationProgress().IsActive(true);
+            }
         });
         timer.Start();
         struct Pending {
@@ -139,8 +142,10 @@ namespace winrt::Folia::implementation {
             ~Pending() {
                 { std::scoped_lock lock(progress->mutex); progress->finished = true; }
                 timer.Stop(); window.relocatingFiles = false;
-                if (!window.windowClosed) window.UpdateLoadingState();
-                if (!window.windowClosed) window.FileOperationPanel().Visibility(Microsoft::UI::Xaml::Visibility::Collapsed);
+                if (window.windowClosed) return;
+                window.FileOperationProgress().IsActive(false);
+                window.FileOperationPanel().Visibility(Microsoft::UI::Xaml::Visibility::Collapsed);
+                window.UpdateLoadingState();
             }
         } pending{*this, progress, timer};
         auto report = [weak = get_weak(), dispatcher, progress, label](folia::platform::WorkspaceFileProgress const& value) {
@@ -161,8 +166,8 @@ namespace winrt::Folia::implementation {
                 }
                 if (auto window = weak.get(); window && !window->windowClosed) {
                     window->FileOperationText().Text(LocalizeFormat(label.c_str(), {winrt::hstring(value.path.filename().c_str())}));
-                    window->FileOperationProgress().IsIndeterminate(value.total == 0);
-                    if (value.total) window->FileOperationProgress().Value(100. * value.completed / value.total);
+                    ui::SetProgress(window->FileOperationProgress(), value.total
+                        ? std::optional{1. * value.completed / value.total} : std::nullopt);
                 }
             });
         };

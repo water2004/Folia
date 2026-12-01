@@ -41,9 +41,10 @@ Source ownership:
   to the model transport. Conversation options and attachments live in the store.
   The append-only journal provides paged messages and compaction checkpoints.
   The provider-neutral agent loop and wire protocols live in `src/ai/`.
-- `ui/` provides XAML helpers shared by chat and settings. Both surfaces select
-  enabled models from the catalog in `settings/storage/`. Connection details
-  and credentials are resolved when a model is used.
+- `ui/` owns shared XAML styles and controls, including typography and the
+  app-wide progress ring. Chat and settings select enabled models from the
+  catalog in `settings/storage/`. Connection details and credentials are
+  resolved when a model is used.
 - `settings/views/` owns the settings pages and controls. `settings/storage/`
   owns persisted application settings, feature schemas and atomic replacement.
   `settings/latex/` coordinates the editable command catalog and usage history.

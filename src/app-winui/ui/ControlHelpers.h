@@ -16,6 +16,18 @@ namespace winrt::Folia::ui {
         return button;
     }
 
+    inline void SetProgress(ProgressRing const& indicator, std::optional<double> fraction) {
+        if (fraction) {
+            indicator.Value(std::lerp(indicator.Minimum(), indicator.Maximum(), std::clamp(*fraction, 0., 1.)));
+        }
+        indicator.IsIndeterminate(!fraction);
+    }
+
+    inline void SetProgressRingVisible(ProgressRing const& indicator, bool visible) {
+        indicator.IsActive(visible);
+        indicator.Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
+    }
+
     inline void Put(Grid const& grid, FrameworkElement const& element, int row, int column = 0) {
         Grid::SetRow(element, row);
         Grid::SetColumn(element, column);

@@ -1407,6 +1407,9 @@
     <Page Include="ui\TextLayoutChrome.xaml">
       <Filter>Resources</Filter>
     </Page>
+    <Page Include="ui\ProgressChrome.xaml">
+      <Filter>Resources</Filter>
+    </Page>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="settings\views\ShortcutSettingsComponents.cpp">

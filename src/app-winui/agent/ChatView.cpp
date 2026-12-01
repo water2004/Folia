@@ -167,15 +167,11 @@ namespace winrt::Folia::chat {
         contextMeter_.Orientation(Orientation::Horizontal);
         contextMeter_.HorizontalAlignment(HorizontalAlignment::Right);
         contextMeter_.VerticalAlignment(VerticalAlignment::Center);
-        contextRing_.IsIndeterminate(false);
+        contextRing_.Style(ui::ResourceStyle(L"FoliaProgressRingStyle"));
+        ui::SetProgress(contextRing_, 0.);
         contextRing_.Width(16); contextRing_.Height(16);
         contextRing_.MinWidth(0); contextRing_.MinHeight(0);
-        Grid meter;
-        Border track;
-        track.Style(ui::ResourceStyle(L"ChatContextTrackStyle"));
-        Put(meter, track, 0);
-        Put(meter, contextRing_, 0);
-        contextMeter_.Children().Append(meter);
+        contextMeter_.Children().Append(contextRing_);
         contextMeter_.Children().Append(usage_);
         Put(transcript_->Header(), contextMeter_, 0, 2);
         if (host_.rename) {
@@ -342,7 +338,7 @@ namespace winrt::Folia::chat {
         };
         auto label = used ? compact(*used) : hstring(L"—");
         if (limit) label = label + L" / " + compact(*limit);
-        contextRing_.Value(used && limit && *limit ? (std::min)(100., 100. * *used / *limit) : 0.);
+        ui::SetProgress(contextRing_, used && limit && *limit ? static_cast<double>(*used) / *limit : 0.);
         usage_.Text(label);
         auto hint = LocalizeFormat(L"ChatUsageHint", {used ? to_hstring(*used) : Localize(L"ChatNotReported"),
             limit ? to_hstring(*limit) : Localize(L"ChatNotConfigured")});

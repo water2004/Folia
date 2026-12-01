@@ -2,11 +2,6 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
     <SolidColorBrush x:Key="FoliaAcrylicBaseShadeBrush" Color="#0C000000"/>
-    <Style x:Key="FoliaCompletionProgressStyle" TargetType="ProgressRing">
-        <Setter Property="Width" Value="20"/><Setter Property="Height" Value="20"/>
-        <Setter Property="Foreground" Value="{ThemeResource FoliaShellAccentBrush}"/>
-        <Setter Property="IsTabStop" Value="False"/>
-    </Style>
     <Style x:Key="WorkspacePaneToggleStyle" TargetType="ToggleButton">
         <Setter Property="Width" Value="28"/><Setter Property="Height" Value="22"/>
         <Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="0"/>
