@@ -31,7 +31,7 @@ export namespace winrt::Folia
     inline constexpr int textLayoutStep = 5;
     inline constexpr std::array textLayoutRanges{
         TextLayoutRange{&TextLayoutOptions::font, 75, 160},
-        TextLayoutRange{&TextLayoutOptions::lineSpacing, 90, 170},
+        TextLayoutRange{&TextLayoutOptions::lineSpacing, 60, 170},
         TextLayoutRange{&TextLayoutOptions::margin, 0, 200},
     };
 

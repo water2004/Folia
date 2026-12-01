@@ -279,6 +279,48 @@ namespace {
             expect(std::ranges::find(backgroundOnly, blue) == backgroundOnly.end());
         };
 
+        "inline fractions and text share flat backgrounds in a heading"_test = [] {
+            NativeInlineFrame native;
+            native.width = 560;
+            native.sheet.highlightBackgroundColor = D2D1::ColorF(0xffdf80);
+            native.sheet.highlightUnderlineColor.a = 0;
+            native.resources.selectionBrush->SetColor(D2D1::ColorF(0x518bff));
+            EditorSession session;
+            session.SetText(L"## CG ==总角动量： $l=2\\otimes\\frac{1}{2}$ 的构造==");
+
+            auto verifyBackground = [&](std::vector<std::uint32_t> const& pixels, std::uint32_t color) {
+                expect(fatal(!native.mathRects.empty()));
+                auto const left = std::ranges::min_element(native.mathRects, {}, &D2D1_RECT_F::left)->left;
+                auto const right = std::ranges::max_element(native.mathRects, {}, &D2D1_RECT_F::right)->right;
+                std::optional<std::pair<std::size_t, std::size_t>> band;
+                for (auto sample : {left - 14, (left + right) * .5f, right + 14}) {
+                    expect(fatal(sample >= 0 && sample < 600));
+                    auto x = static_cast<std::size_t>(sample);
+                    std::size_t top = 400, bottom = 0;
+                    for (std::size_t y = 0; y < 400; ++y) {
+                        if (pixels[y * 600 + x] != color) continue;
+                        top = (std::min)(top, y);
+                        bottom = y;
+                    }
+                    expect(fatal(top < bottom)) << "painted background at x=" << x;
+                    if (!band) band.emplace(top, bottom);
+                    expect(band->first == top && band->second == bottom)
+                        << "background edges at x=" << x << " are " << top << bottom
+                        << " instead of " << band->first << band->second;
+                }
+            };
+            verifyBackground(native.Paint(session, {}, false), 0xffffdf80);
+
+            auto owner = session.Selection().active.container_id;
+            auto source = session.EditableSource(owner);
+            expect(fatal(source.has_value()));
+            auto start = source->find(U"总角动量");
+            auto end = source->find(U"==", start);
+            expect(fatal(start < end && end != source->npos));
+            session.SetSelection({owner, start}, {owner, end});
+            verifyBackground(native.Paint(session, {}, false, true), 0xff518bff);
+        };
+
         "new display math body keeps its caret row through bracket and letter input"_test = [] {
             for (auto prefix : {U"", U"> ", U"- ", U"- [ ] ", U"> - [ ] "}) {
                 EditorSession session; session.SetText(L"");

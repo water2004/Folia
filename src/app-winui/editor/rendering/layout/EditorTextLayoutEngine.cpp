@@ -302,6 +302,7 @@ namespace winrt::Folia
         EditorRenderResources& resources,
         EditorStyleSheet const& styleSheet,
         IDWriteTextLayout* layout,
+        folia::platform::editor::EditorTextPaintPlan const& paintPlan,
         D2D1_POINT_2F origin,
         std::vector<InlineStyleRange> const& ranges)
     {
@@ -342,7 +343,10 @@ namespace winrt::Folia
             const auto underline = styleSheet.highlightUnderlineColor;
             const bool drawUnderline = paint.highlight && underline.a > 0 && styleSheet.highlightUnderlineWidth > 0;
             if (background.a <= 0 && !drawUnderline) return;
-            const auto rectangles = InlineRangeRectangles(layout, start, end - start, origin);
+            const auto rectangles = paint.inlineCode
+                ? InlineRangeRectangles(layout, start, end - start, origin)
+                : folia::platform::editor::MergeTextRangeRectangles(
+                    paintPlan.BackgroundMetrics(start, end - start, origin));
             if (background.a > 0) {
                 if (!backgroundBrush && FAILED(resources.d2dContext->CreateSolidColorBrush(background, backgroundBrush.GetAddressOf()))) return;
                 fill(backgroundBrush.Get(), background, rectangles, false);
@@ -359,7 +363,7 @@ namespace winrt::Folia
             const PresentationPaint next{
                 presentation->background,
                 !range.marker && presentation->highlight,
-                !range.marker && range.style.code == folia::CodeStyle::Inline,
+                !range.marker && !presentation->highlight && range.style.code == folia::CodeStyle::Inline,
             };
             if (!next.background && !next.highlight) continue;
             // Foreground style changes within a highlight share the same painted run.
@@ -675,6 +679,12 @@ namespace winrt::Folia
     float EditorTextLayoutEngine::ApplyLineGap(IDWriteTextLayout* layout, float themeAdvance, bool continues) const
     {
         if (!layout || styleSheet.lineGapScale == 1.0f) return 0.0f;
+        // Use the theme's nominal leading. The first shaped glyph can be
+        // taller than the theme advance, especially with a fallback font.
+        const auto themeGap = (std::max)(0.0f, themeAdvance - layout->GetFontSize());
+        const auto extra = themeGap * (styleSheet.lineGapScale - 1.0f);
+        if (extra == 0.0f) return 0.0f;
+
         DWRITE_TEXT_METRICS text{};
         if (FAILED(layout->GetMetrics(&text)) || text.lineCount == 0 || (text.lineCount == 1 && !continues))
             return 0.0f;
@@ -682,22 +692,14 @@ namespace winrt::Folia
         float advance = 0, baseline = 0;
         if (FAILED(layout->GetLineSpacing(&method, &advance, &baseline))) return 0.0f;
         if (method == DWRITE_LINE_SPACING_METHOD_UNIFORM) {
-            FLOAT x = 0.0f, y = 0.0f;
-            DWRITE_HIT_TEST_METRICS first{};
-            if (FAILED(layout->HitTestTextPosition(0, FALSE, &x, &y, &first))) return 0.0f;
-            auto clearance = (std::max)(0.0f, advance - first.height);
-            auto extra = clearance * (styleSheet.lineGapScale - 1.0f);
-            if (extra != 0.0f)
-                winrt::check_hresult(layout->SetLineSpacing(method, advance + extra, baseline));
+            winrt::check_hresult(layout->SetLineSpacing(method, advance + extra, baseline));
             return extra;
         }
 
         // A natural line can contain a tall formula or image. Put the additional
         // leading below its content and preserve the natural baseline.
-        auto clearance = (std::max)(0.0f, themeAdvance - layout->GetFontSize());
-        auto extra = clearance * (std::max)(0.0f, styleSheet.lineGapScale - 1.0f);
         ::Microsoft::WRL::ComPtr<IDWriteTextLayout3> extended;
-        if (extra == 0.0f || FAILED(layout->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))) return 0.0f;
+        if (extra < 0.0f || FAILED(layout->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))) return 0.0f;
         std::vector<DWRITE_LINE_METRICS> lines(text.lineCount);
         UINT32 count = 0;
         if (FAILED(layout->GetLineMetrics(lines.data(), text.lineCount, &count)) || count == 0) return 0.0f;

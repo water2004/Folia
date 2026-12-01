@@ -2,6 +2,7 @@
 
 import folia.platform.editor_inline_layout;
 import folia.platform.editor_inline_projection;
+import folia.platform.editor_text_paint;
 import folia.core.paragraph_breaks;
 
 #include "editor/rendering/EditorRenderResources.h"
@@ -20,6 +21,7 @@ namespace winrt::Folia
         EditorRenderResources& resources,
         EditorStyleSheet const& styleSheet,
         IDWriteTextLayout* layout,
+        folia::platform::editor::EditorTextPaintPlan const& paintPlan,
         D2D1_POINT_2F origin,
         std::vector<InlineStyleRange> const& ranges);
 

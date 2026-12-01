@@ -31,8 +31,9 @@ namespace {
         EditorScrollState scroll;
         std::unique_ptr<EditorPreparedDocument> document;
 
-        explicit MeasurementFixture(float width = 600, TextLayoutOptions const& layout = {})
-            : sheet(CreateEditorStyleSheet(folia::default_theme_profile(), layout)) {
+        explicit MeasurementFixture(float width = 600, TextLayoutOptions const& layout = {},
+            folia::ThemeProfile const& theme = folia::default_theme_profile())
+            : sheet(CreateEditorStyleSheet(theme, layout)) {
             resources.InitializeTextMeasurement(sheet, width, 400);
         }
 
@@ -175,8 +176,13 @@ namespace {
         "text layout changes wrapped gaps without growing the line boxes"_test = [] {
             EditorSession session;
             session.SetText(L"Text layout changes the gap across several lines of wrapped text in a narrow split pane.");
+            auto spacing = std::ranges::find(textLayoutRanges, &TextLayoutOptions::lineSpacing, &TextLayoutRange::value);
+            expect(fatal(spacing != textLayoutRanges.end()));
+            const auto minimum = TextLayoutPercent(0, *spacing);
+            expect(minimum == 60);
             MeasurementFixture baseline(255), widerMargin(255, {100, 100, 175}),
-                looser(255, {100, 170, 100}), tighter(255, {100, 90, 100}), larger(255, {135, 100, 100});
+                looser(255, {100, 170, 100}), tighter(255, {100, minimum, 100}), larger(255, {135, 100, 100});
+            MeasurementFixture spacingAtNinety(255, {100, 90, 100});
             struct Measurement {
                 float height = 0, width = 0;
                 folia::platform::editor::EditorLayoutLines rows;
@@ -189,35 +195,53 @@ namespace {
                     auto prepared = preparer.Prepare(frame.renderModel.blocks.front(), false, false);
                     auto const& visual = prepared.Visuals();
                     measured = {prepared.height, width, visual.layoutLines,
-                        InlineRangeRectangles(visual.layout.Get(), 0, 15, {})};
+                        folia::platform::editor::MergeTextRangeRectangles(
+                            visual.paintPlan->BackgroundMetrics(0, 15, {}))};
                 });
                 return measured;
             };
-            auto base = measure(baseline);
-            auto spaced = measure(looser);
-            auto tight = measure(tighter);
-            expect(fatal(base.rows && spaced.rows && base.rows->size() > 1 && base.rows->size() == spaced.rows->size()));
-            expect(spaced.height > base.height && tight.height < base.height && base.width == spaced.width);
-            expect(looser.sheet.body.lineHeight == baseline.sheet.body.lineHeight);
             auto boundsHeight = [](D2D1_RECT_F const& bounds) { return bounds.bottom - bounds.top; };
-            auto top = base.rows->front().rect.top;
-            expect(std::abs(top - spaced.rows->front().rect.top) < 0.05f);
-            auto gapChange = (*spaced.rows)[1].rect.top - (*base.rows)[1].rect.top;
-            expect(gapChange > 0.0f);
-            for (std::size_t index = 0; index < base.rows->size(); ++index) {
-                auto const& before = (*base.rows)[index].rect;
-                auto const& after = (*spaced.rows)[index].rect;
-                expect(std::abs(boundsHeight(before) - boundsHeight(after)) < 0.05f);
-                expect(std::abs(boundsHeight(before) - boundsHeight((*tight.rows)[index].rect)) < 0.05f);
-            }
-            expect(std::abs((spaced.height - base.height) - gapChange * static_cast<float>(base.rows->size() - 1)) < 0.1f);
-            expect(fatal(!base.selection.empty() && !spaced.selection.empty()));
-            expect(std::abs(boundsHeight(base.selection.front()) - boundsHeight(spaced.selection.front())) < 0.05f);
+            auto checkGap = [&](Measurement const& base, Measurement const& adjusted, bool looserSpacing) {
+                expect(fatal(base.rows && adjusted.rows && base.rows->size() > 1
+                    && base.rows->size() == adjusted.rows->size()));
+                expect(base.width == adjusted.width);
+                expect(std::abs(base.rows->front().ContentRect().top
+                    - adjusted.rows->front().ContentRect().top) < 0.05f);
+                auto gapChange = (*adjusted.rows)[1].rect.top - (*base.rows)[1].rect.top;
+                expect(looserSpacing ? gapChange > 0.0f : gapChange < 0.0f)
+                    << "change in the distance between lines" << gapChange;
+                expect(looserSpacing ? adjusted.height > base.height : adjusted.height < base.height);
+                for (std::size_t index = 0; index < base.rows->size(); ++index) {
+                    expect(std::abs(boundsHeight((*base.rows)[index].ContentRect())
+                        - boundsHeight((*adjusted.rows)[index].ContentRect())) < 0.05f);
+                }
+                expect(std::abs((adjusted.height - base.height)
+                    - gapChange * static_cast<float>(base.rows->size() - 1)) < 0.1f);
+                expect(fatal(!base.selection.empty() && !adjusted.selection.empty()));
+                expect(std::abs(boundsHeight(base.selection.front())
+                    - boundsHeight(adjusted.selection.front())) < 0.05f);
+            };
+            auto base = measure(baseline);
+            auto tight = measure(tighter);
+            checkGap(base, measure(looser), true);
+            checkGap(base, tight, false);
+            expect(tight.height < measure(spacingAtNinety).height);
+            expect(looser.sheet.body.lineHeight == baseline.sheet.body.lineHeight);
             expect(measure(larger).height > base.height);
             expect(measure(widerMargin).width < base.width - 20.0f);
             expect(widerMargin.sheet.verticalPadding > baseline.sheet.verticalPadding);
             session.SetText(L"One line");
             expect(std::abs(measure(baseline).height - measure(looser).height) < 0.05f);
+            expect(std::abs(measure(baseline).height - measure(tighter).height) < 0.05f);
+
+            auto compact = folia::default_theme_profile();
+            compact.typography.body.line_height = 22.0f;
+            MeasurementFixture compactBase(255, {}, compact),
+                compactLooser(255, {100, 170, 100}, compact), compactTighter(255, {100, minimum, 100}, compact);
+            session.SetText(L"正文行距调整只改变相邻行之间的距离。段落自动换行时，文字和选区的高度保持一致。");
+            base = measure(compactBase);
+            checkGap(base, measure(compactLooser), true);
+            checkGap(base, measure(compactTighter), false);
         };
         "markdown image uses the available width and configured limit at its intrinsic ratio"_test = [] {
             MeasurementFixture fixture;

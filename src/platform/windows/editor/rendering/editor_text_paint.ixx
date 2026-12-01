@@ -24,19 +24,28 @@ struct GlyphSideSpace {
 std::vector<GlyphSideSpace> MeasureGlyphSideSpace(
     IDWriteTextLayout& layout, std::span<const UINT32> positions);
 
-// Geometry belongs to the immutable DirectWrite layout. Keep only run ink
-// bounds: DirectWrite continues to own shaping, glyph storage and hit testing.
+// DirectWrite owns the layout and hit testing. Cache the run ink bounds for
+// culling and the content height of each line for background painting.
 class EditorTextPaintPlan {
 public:
     static std::shared_ptr<const EditorTextPaintPlan> Prepare(IDWriteTextLayout* layout);
+    std::vector<DWRITE_HIT_TEST_METRICS> BackgroundMetrics(
+        UINT32 start, UINT32 length, D2D1_POINT_2F origin) const;
     HRESULT Draw(ID2D1DeviceContext* context, D2D1_POINT_2F origin,
         ID2D1Brush* foreground, D2D1_RECT_F viewport,
         EditorTextPaintStatistics* statistics = nullptr) const;
 
 private:
-    struct InkBounds { float top; float bottom; };
+    struct VerticalBounds { float top; float bottom; };
+    struct BackgroundLine {
+        UINT32 start;
+        std::optional<VerticalBounds> bounds;
+    };
+    std::size_t BackgroundLineIndex(UINT32 position) const;
+
     Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-    std::vector<InkBounds> ink;
+    std::vector<VerticalBounds> ink;
+    std::vector<BackgroundLine> backgroundLines;
 };
 
 }

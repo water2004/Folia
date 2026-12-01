@@ -15,7 +15,10 @@ namespace winrt::Folia
         std::shared_ptr<const folia::platform::editor::EditorTextPaintPlan> const& paintPlan,
         folia::platform::editor::EditorLayoutLines const& lines, std::optional<D2D1_RECT_F> selectionBackground)
     {
-        if (layout) DrawInlinePresentationBackgrounds(resources, styleSheet, layout, origin, display.ranges);
+        if (layout) {
+            winrt::check_bool(static_cast<bool>(paintPlan));
+            DrawInlinePresentationBackgrounds(resources, styleSheet, layout, *paintPlan, origin, display.ranges);
+        }
         if (selectionBackground)
             resources.d2dContext->FillRectangle(*selectionBackground, resources.selectionBrush.Get());
         if (!layout) return;
@@ -31,9 +34,8 @@ namespace winrt::Folia
         }
         PaintMathBrackets(resources, styleSheet, layout, origin, display, mapping);
         DrawSyntaxMarkers(layout, origin, display);
-        DrawSelection(owner, layout, origin, mapping, visible);
-        DrawSearchHighlights(layout, origin, mapping, visible);
-        winrt::check_bool(static_cast<bool>(paintPlan));
+        DrawSelection(owner, *paintPlan, origin, mapping, visible);
+        DrawSearchHighlights(*paintPlan, origin, mapping, visible);
         winrt::check_hresult(paintPlan->Draw(resources.d2dContext.Get(), origin, textBrush, viewport));
     }
 
@@ -288,7 +290,7 @@ namespace winrt::Folia
 
     void EditorDocumentPainter::DrawSelection(
         folia::NodeId owner,
-        IDWriteTextLayout* layout,
+        folia::platform::editor::EditorTextPaintPlan const& paintPlan,
         D2D1_POINT_2F origin,
         EditorDisplayMapping const& mapping, std::pair<std::size_t, std::size_t> visible)
     {
@@ -303,7 +305,7 @@ namespace winrt::Folia
             start = (std::max)(start, visible.first);
             end = (std::min)(end, visible.second);
             if (start >= end) continue;
-            auto metrics = TextRangeContentMetrics(layout,
+            auto metrics = paintPlan.BackgroundMetrics(
                 static_cast<UINT32>(start), static_cast<UINT32>(end - start), origin);
             for (auto const& metric : metrics)
             {
@@ -322,11 +324,11 @@ namespace winrt::Folia
     }
 
     void EditorDocumentPainter::DrawSearchHighlights(
-        IDWriteTextLayout* layout,
+        folia::platform::editor::EditorTextPaintPlan const& paintPlan,
         D2D1_POINT_2F origin,
         EditorDisplayMapping const& mapping, std::pair<std::size_t, std::size_t> visible)
     {
-        if (!layout || mapping.empty() || searchHighlights.empty()) return;
+        if (mapping.empty() || searchHighlights.empty()) return;
         for (auto const& highlight : searchHighlights)
         {
             auto const& span = highlight.span;
@@ -340,15 +342,10 @@ namespace winrt::Folia
                 start = (std::max)(start, visible.first);
                 end = (std::min)(end, visible.second);
                 if (start >= end) continue;
-                auto metrics = TextRangeContentMetrics(layout,
-                    static_cast<UINT32>(start), static_cast<UINT32>(end - start), origin);
-                for (auto const& metric : metrics)
+                auto rectangles = folia::platform::editor::MergeTextRangeRectangles(paintPlan.BackgroundMetrics(
+                    static_cast<UINT32>(start), static_cast<UINT32>(end - start), origin));
+                for (auto const& rect : rectangles)
                 {
-                    auto const rect = D2D1::RectF(
-                        metric.left,
-                        metric.top,
-                        metric.left + metric.width,
-                        metric.top + metric.height);
                     resources.d2dContext->FillRectangle(rect, resources.selectionBrush.Get());
                     if (highlight.current)
                         resources.d2dContext->DrawRectangle(rect, resources.accentBrush.Get(), 1.5f);

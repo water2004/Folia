@@ -2,10 +2,11 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <objidl.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <cstdio>
 #include <wrl/client.h>
 #include "support/folia_test.hpp"
+import folia.platform.editor_inline_layout;
 import folia.platform.editor_text_paint;
 
 using namespace boost::ut;
@@ -62,6 +63,59 @@ struct TextTestSurface {
 }
 
 suite editor_text_paint_tests = [] {
+"native text backgrounds share a line box without its leading"_test = [] {
+    ComPtr<IDWriteFactory> factory;
+    expect(fatal(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+        __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(factory.GetAddressOf())))));
+    ComPtr<IDWriteTextFormat> format;
+    expect(fatal(SUCCEEDED(factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18, L"en-US", &format))));
+    std::wstring_view text = L"plain \uFFFC and \uFFFC text\nnext row";
+    auto firstObject = static_cast<UINT32>(text.find(L'\uFFFC'));
+    auto secondObject = static_cast<UINT32>(text.find(L'\uFFFC', firstObject + 1));
+    auto secondLine = static_cast<UINT32>(text.find(L'\n') + 1);
+    ComPtr<IDWriteTextLayout> layout;
+    expect(fatal(SUCCEEDED(factory->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()),
+        format.Get(), 500, 300, &layout))));
+    auto tall = CreateInlinePlaceholder({32, 47, 34, FALSE});
+    auto deep = CreateInlinePlaceholder({21, 27, 9, FALSE});
+    expect(fatal(SUCCEEDED(layout->SetInlineObject(tall.Get(), {firstObject, 1}))));
+    expect(fatal(SUCCEEDED(layout->SetInlineObject(deep.Get(), {secondObject, 1}))));
+
+    ComPtr<IDWriteTextLayout3> extended;
+    expect(fatal(SUCCEEDED(layout.As(&extended))));
+    constexpr D2D1_POINT_2F origin{13.0f, 26.0f};
+    float firstHeight = 0, nextTop = 0;
+    for (float spacing : {1.0f, 1.6f}) {
+        DWRITE_LINE_SPACING options{DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, spacing,
+            1.0f, 0.0f, DWRITE_FONT_LINE_GAP_USAGE_DEFAULT};
+        expect(fatal(SUCCEEDED(extended->SetLineSpacing(&options))));
+        auto plan = EditorTextPaintPlan::Prepare(layout.Get());
+        auto character = [&](UINT32 at) -> DWRITE_HIT_TEST_METRICS {
+            auto background = plan->BackgroundMetrics(at, 1, origin);
+            auto native = TextRangeMetrics(layout.Get(), at, 1, origin);
+            expect(fatal(background.size() == 1_u && native.size() == 1_u));
+            expect(background.front().left == native.front().left && background.front().width == native.front().width);
+            return background.front();
+        };
+        auto first = character(1);
+        auto next = character(secondLine + 1);
+        for (auto at : {firstObject, secondObject, secondObject + 2}) {
+            auto part = character(at);
+            expect(part.top == first.top && part.height == first.height);
+        }
+        expect(first.height >= 52.0f); // The tall object's ascent and the deeper object's descent.
+        expect(next.top >= first.top + first.height - .01f);
+        if (spacing == 1.0f) {
+            firstHeight = first.height;
+            nextTop = next.top;
+        } else {
+            expect(std::abs(firstHeight - first.height) < .01f);
+            expect(next.top > nextTop);
+        }
+    }
+};
+
 "viewport glyph painting matches DirectWrite shaping effects and decorations"_test = [] {
     TextTestSurface surface;
     ComPtr<IDWriteFactory> factory;

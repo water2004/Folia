@@ -128,7 +128,8 @@ namespace {
                             resources.d2dContext->SetTarget(target.Get());
                             resources.d2dContext->BeginDraw();
                             resources.d2dContext->Clear(sheet.canvasColor);
-                            DrawInlinePresentationBackgrounds(resources, sheet, layout.Get(), {20, 20}, display.ranges);
+                            auto paint = folia::platform::editor::EditorTextPaintPlan::Prepare(layout.Get());
+                            DrawInlinePresentationBackgrounds(resources, sheet, layout.Get(), *paint, {20, 20}, display.ranges);
                             winrt::check_hresult(resources.d2dContext->EndDraw());
                             resources.d2dContext->SetTarget(nullptr);
                             expect(BackgroundPixels(resources, target.Get(), sheet.inlineCodeBackgroundColor) > 10_u)
@@ -154,7 +155,8 @@ namespace {
                     resources.d2dContext->SetTarget(target.Get());
                     resources.d2dContext->BeginDraw();
                     resources.d2dContext->Clear(sheet.canvasColor);
-                    DrawInlinePresentationBackgrounds(resources, sheet, layout.Get(), {20, 20}, ranges);
+                    auto paint = folia::platform::editor::EditorTextPaintPlan::Prepare(layout.Get());
+                    DrawInlinePresentationBackgrounds(resources, sheet, layout.Get(), *paint, {20, 20}, ranges);
                     winrt::check_hresult(resources.d2dContext->EndDraw());
                     resources.d2dContext->SetTarget(nullptr);
                     expect(BackgroundPixels(resources, target.Get(), sheet.inlineCodeBackgroundColor) == 0_u);

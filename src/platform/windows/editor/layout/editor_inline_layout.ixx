@@ -64,7 +64,7 @@ namespace folia::platform::editor
         return Microsoft::WRL::Make<InlinePlaceholder>(metrics, before, after);
     }
 
-    export std::vector<DWRITE_HIT_TEST_METRICS> TextRangeContentMetrics(
+    export std::vector<DWRITE_HIT_TEST_METRICS> TextRangeMetrics(
         IDWriteTextLayout* layout, UINT32 start, UINT32 length, D2D1_POINT_2F origin)
     {
         if (!layout || length == 0) return {};
@@ -75,6 +75,13 @@ namespace folia::platform::editor
         if (FAILED(layout->HitTestTextRange(start, length, origin.x, origin.y,
                 metrics.data(), count, &count))) return {};
         metrics.resize(count);
+        return metrics;
+    }
+
+    export std::vector<DWRITE_HIT_TEST_METRICS> TextRangeContentMetrics(
+        IDWriteTextLayout* layout, UINT32 start, UINT32 length, D2D1_POINT_2F origin)
+    {
+        auto metrics = TextRangeMetrics(layout, start, length, origin);
         // Range hits include the full distance to the next line, including
         // leading. Point hits measure the actual shaped content in that row.
         for (auto& metric : metrics)
@@ -90,7 +97,7 @@ namespace folia::platform::editor
         return metrics;
     }
 
-    static std::vector<D2D1_RECT_F> MergeRangeRectangles(std::vector<DWRITE_HIT_TEST_METRICS> metrics)
+    export std::vector<D2D1_RECT_F> MergeTextRangeRectangles(std::vector<DWRITE_HIT_TEST_METRICS> metrics)
     {
         std::vector<D2D1_RECT_F> rectangles;
         // Style runs and bidi runs may split one visual line. Join touching
@@ -122,7 +129,7 @@ namespace folia::platform::editor
     export std::vector<D2D1_RECT_F> InlineRangeRectangles(
         IDWriteTextLayout* layout, UINT32 start, UINT32 length, D2D1_POINT_2F origin)
     {
-        return MergeRangeRectangles(TextRangeContentMetrics(layout, start, length, origin));
+        return MergeTextRangeRectangles(TextRangeContentMetrics(layout, start, length, origin));
     }
 
     export std::vector<D2D1_RECT_F> SyntaxIconRectangles(

@@ -48,10 +48,6 @@ namespace winrt::Folia
             std::vector<DisplayInlineText::FootnoteOverlay> const& overlays);
         void BeginSelectionFrame(EditorSelectionAnimation& animation, float scrollOffset,
             double now, std::uint64_t revision);
-        void DrawSearchHighlights(
-            IDWriteTextLayout* layout,
-            D2D1_POINT_2F origin,
-            EditorDisplayMapping const& mapping, std::pair<std::size_t, std::size_t> visible);
         void ApplyNestedCodeHighlights(
             DisplayInlineText& display,
             folia::RenderBlock const& parent);
@@ -81,7 +77,9 @@ namespace winrt::Folia
             float width);
 
     private:
-        void DrawSelection(folia::NodeId owner, IDWriteTextLayout* layout, D2D1_POINT_2F origin,
+        void DrawSelection(folia::NodeId owner, folia::platform::editor::EditorTextPaintPlan const& paintPlan,
+            D2D1_POINT_2F origin, EditorDisplayMapping const& mapping, std::pair<std::size_t, std::size_t> visible);
+        void DrawSearchHighlights(folia::platform::editor::EditorTextPaintPlan const& paintPlan, D2D1_POINT_2F origin,
             EditorDisplayMapping const& mapping, std::pair<std::size_t, std::size_t> visible);
         bool PositionLess(folia::TextPosition left, folia::TextPosition right) const;
 

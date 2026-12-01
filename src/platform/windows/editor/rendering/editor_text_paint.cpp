@@ -5,6 +5,7 @@ module;
 
 module folia.platform.editor_text_paint;
 import std;
+import folia.platform.editor_inline_layout;
 
 namespace folia::platform::editor {
 namespace {
@@ -17,6 +18,7 @@ class TextRenderer final : public Microsoft::WRL::RuntimeClass<
 public:
     std::function<HRESULT(float, float, DWRITE_MEASURING_MODE,
         DWRITE_GLYPH_RUN const*, DWRITE_GLYPH_RUN_DESCRIPTION const*, IUnknown*)> glyph;
+    std::function<void(float, IDWriteInlineObject*)> inlineObject;
     ID2D1DeviceContext* context = nullptr;
     ID2D1Brush* foreground = nullptr;
     D2D1_RECT_F viewport{};
@@ -79,6 +81,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE DrawInlineObject(void* client, FLOAT x, FLOAT y,
         IDWriteInlineObject* object, BOOL sideways, BOOL rtl, IUnknown* effect) override {
+        if (inlineObject && !sideways) inlineObject(y, object);
         return object->Draw(client, this, x, y, sideways, rtl, effect);
     }
 };
@@ -122,11 +125,51 @@ std::shared_ptr<const EditorTextPaintPlan> EditorTextPaintPlan::Prepare(IDWriteT
     if (!layout) return {};
     auto plan = std::make_shared<EditorTextPaintPlan>();
     plan->layout = layout;
+
+    DWRITE_TEXT_METRICS text{};
+    if (FAILED(layout->GetMetrics(&text))) throw std::runtime_error("DirectWrite text metrics failed");
+    auto count = text.lineCount;
+    std::vector<DWRITE_LINE_METRICS> metrics(count);
+    if (count && FAILED(layout->GetLineMetrics(metrics.data(), count, &count)))
+        throw std::runtime_error("DirectWrite line metrics failed");
+    plan->backgroundLines.reserve(count);
+    std::vector<float> baselines;
+    baselines.reserve(count);
+    UINT32 position = 0;
+    float lineTop = 0;
+    for (auto const& line : std::span(metrics).first(count)) {
+        plan->backgroundLines.push_back({position, {}});
+        baselines.push_back(text.top + lineTop + line.baseline);
+        position += line.length;
+        lineTop += line.height;
+    }
+
+    auto include = [&](std::size_t line, float top, float bottom) {
+        auto& bounds = plan->backgroundLines[line].bounds;
+        if (bounds) {
+            bounds->top = (std::min)(bounds->top, top);
+            bounds->bottom = (std::max)(bounds->bottom, bottom);
+        } else {
+            bounds.emplace(top, bottom);
+        }
+    };
     auto collector = Microsoft::WRL::Make<TextRenderer>();
+    collector->inlineObject = [&](float top, IDWriteInlineObject* object) {
+        DWRITE_INLINE_OBJECT_METRICS box{};
+        if (baselines.empty() || FAILED(object->GetMetrics(&box))) return;
+        // The inline object supplies its own ascent and descent. Match its
+        // drawing baseline to the nearest line baseline in the layout.
+        auto baseline = top + box.baseline;
+        auto row = std::ranges::lower_bound(baselines, baseline);
+        if (row == baselines.end() || (row != baselines.begin() && baseline - row[-1] < *row - baseline))
+            --row;
+        include(static_cast<std::size_t>(row - baselines.begin()), top, top + box.height);
+    };
     std::unordered_map<IDWriteFontFace*, DWRITE_FONT_METRICS1> fonts;
-    collector->glyph = [&](float, float, auto, DWRITE_GLYPH_RUN const* run, auto, auto) {
+    collector->glyph = [&](float, float baseline, auto, DWRITE_GLYPH_RUN const* run,
+        DWRITE_GLYPH_RUN_DESCRIPTION const* description, auto) {
         auto infinity = std::numeric_limits<float>::infinity();
-        InkBounds bounds{-infinity, infinity};
+        VerticalBounds bounds{-infinity, infinity};
         if (!run->isSideways) {
             auto found = fonts.find(run->fontFace);
             if (found == fonts.end()) {
@@ -148,6 +191,11 @@ std::shared_ptr<const EditorTextPaintPlan> EditorTextPaintPlan::Prepare(IDWriteT
                 }
                 bounds = {-found->second.glyphBoxTop * scale - maximumOffset,
                     -found->second.glyphBoxBottom * scale - minimumOffset};
+                if (description && !plan->backgroundLines.empty()) {
+                    auto row = plan->BackgroundLineIndex(description->textPosition);
+                    include(row, baseline - found->second.ascent * scale - maximumOffset,
+                        baseline + found->second.descent * scale - minimumOffset);
+                }
             }
         }
         plan->ink.push_back(bounds);
@@ -156,6 +204,25 @@ std::shared_ptr<const EditorTextPaintPlan> EditorTextPaintPlan::Prepare(IDWriteT
     auto result = layout->Draw(nullptr, collector.Get(), 0, 0);
     if (FAILED(result)) throw std::runtime_error("DirectWrite text paint preparation failed");
     return plan;
+}
+
+std::size_t EditorTextPaintPlan::BackgroundLineIndex(UINT32 position) const {
+    auto row = std::ranges::upper_bound(backgroundLines, position, {}, &BackgroundLine::start);
+    return static_cast<std::size_t>(row - backgroundLines.begin() - 1);
+}
+
+std::vector<DWRITE_HIT_TEST_METRICS> EditorTextPaintPlan::BackgroundMetrics(
+    UINT32 start, UINT32 length, D2D1_POINT_2F origin) const {
+    auto hits = TextRangeMetrics(layout.Get(), start, length, origin);
+    if (backgroundLines.empty()) return hits;
+    for (auto& hit : hits) {
+        auto const& line = backgroundLines[BackgroundLineIndex(hit.textPosition)];
+        if (line.bounds) {
+            hit.top = origin.y + line.bounds->top;
+            hit.height = line.bounds->bottom - line.bounds->top;
+        }
+    }
+    return hits;
 }
 
 HRESULT EditorTextPaintPlan::Draw(ID2D1DeviceContext* context, D2D1_POINT_2F origin,
