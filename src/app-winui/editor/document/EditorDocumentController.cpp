@@ -121,15 +121,17 @@ namespace winrt::Folia
         InsertImageAsync(state_, state_->generation.load());
     }
 
-    void EditorDocumentController::OpenLink(std::string href)
+    void EditorDocumentController::OpenLink(std::string href, std::function<void(folia::TextPosition)> const& followAnchor)
     {
         while (!href.empty() && static_cast<unsigned char>(href.front()) <= 0x20) href.erase(href.begin());
         while (!href.empty() && static_cast<unsigned char>(href.back()) <= 0x20) href.pop_back();
         if (href.empty() || !state_->session) return;
         if (href.front() == '#')
         {
-            if (auto item = state_->session->RenderModel().outline.find_item_by_url_fragment(href))
+            auto const& outline = followAnchor ? state_->session->RenderedOutline() : state_->session->RenderModel().outline;
+            if (auto item = outline.find_item_by_url_fragment(href))
             {
+                if (followAnchor) { followAnchor(item->position); return; }
                 state_->session->SetSelection(item->position, item->position);
                 if (state_->textInput) state_->textInput->NotifySelectionChanged();
                 if (state_->renderer) state_->renderer->ScrollToPosition(item->position);
@@ -207,7 +209,7 @@ namespace winrt::Folia
         state_->textInput = &textInput;
         state_->presenting = true;
         state_->loadStop = std::stop_source{};
-        renderer.SetMathPreparationStopToken(state_->loadStop.get_token());
+        renderer.SetLayoutPreparationStopToken(state_->loadStop.get_token());
         StartWatching(state_, state_->generation.load());
         QueueReloadCheck(state_, state_->generation.load());
         if (auto pending = state_->reloadState.PendingVersion(); pending && state_->setExternalChange)
@@ -434,7 +436,7 @@ namespace winrt::Folia
         std::optional<EditorSession> loaded;
         folia::platform::reload::DocumentContentFingerprint loadedFingerprint;
         auto loadTheme = state->renderer->Theme();
-        auto loadThemeRevision = state->renderer->CaptureMathPreparationContext().themeRevision;
+        auto loadThemeRevision = state->renderer->CaptureLayoutPreparationContext().themeRevision;
         auto fileName = file.Name();
         co_await winrt::resume_background();
         try
@@ -510,7 +512,7 @@ namespace winrt::Folia
             co_return;
         }
         if (loadFailure) std::rethrow_exception(loadFailure);
-        std::unique_ptr<EditorMathPreparation> preparation;
+        std::unique_ptr<EditorLayoutPreparation> preparation;
         for (;;)
         {
             if (!Active(state, generation) || state->loadSerial.load() != loadTicket) co_return;
@@ -521,17 +523,17 @@ namespace winrt::Folia
                 if (state->setStatus) state->setStatus(Localize(L"StatusOpenCancelled"));
                 co_return;
             }
-            auto context = state->renderer->CaptureMathPreparationContext();
+            auto context = state->renderer->CaptureLayoutPreparationContext();
             if (!context.ready)
             {
                 co_await winrt::resume_after(std::chrono::milliseconds(32));
                 co_await uiContext;
                 continue;
             }
-            if (state->setStatus) state->setStatus(LocalizeFormat(L"StatusPreparingMath", {file.Name()}));
+            if (state->setStatus) state->setStatus(LocalizeFormat(L"StatusPreparingLayout", {file.Name()}));
             if (state->setProgress) state->setProgress(true, 0.0, true);
-            auto mathProgressActive = std::make_shared<std::atomic_bool>(true);
-            auto mathPercent = std::make_shared<std::atomic_size_t>(0);
+            auto layoutProgressActive = std::make_shared<std::atomic_bool>(true);
+            auto layoutPercent = std::make_shared<std::atomic_size_t>(0);
             co_await winrt::resume_background();
             try
             {
@@ -539,17 +541,17 @@ namespace winrt::Folia
                     loaded->SetTheme(context.theme);
                     loadThemeRevision = context.themeRevision;
                 }
-                preparation = EditorSurfaceRenderer::PrepareMath(
+                preparation = EditorSurfaceRenderer::PrepareDocumentLayout(
                     loaded->RenderFrame(), context, loadStop,
-                    [state, generation, loadTicket, dispatcher, mathProgressActive, mathPercent]
+                    [state, generation, loadTicket, dispatcher, layoutProgressActive, layoutPercent]
                     (std::size_t completed, std::size_t total)
                     {
                         auto percent = total == 0 ? std::size_t{0}
                             : (std::min)(std::size_t{100}, completed * 100 / total);
-                        if (mathPercent->exchange(percent) == percent) return;
-                        dispatcher.TryEnqueue([state, generation, loadTicket, mathProgressActive, percent, total]
+                        if (layoutPercent->exchange(percent) == percent) return;
+                        dispatcher.TryEnqueue([state, generation, loadTicket, layoutProgressActive, percent, total]
                         {
-                            if (!mathProgressActive->load() || !Active(state, generation)
+                            if (!layoutProgressActive->load() || !Active(state, generation)
                                 || state->loadSerial.load() != loadTicket || !state->setProgress) return;
                             state->setProgress(true, total
                                 ? std::optional{static_cast<double>(percent) / 100.0} : std::nullopt, true);
@@ -557,7 +559,7 @@ namespace winrt::Folia
                     });
             }
             catch (...) { loadFailure = std::current_exception(); }
-            mathProgressActive->store(false);
+            layoutProgressActive->store(false);
             co_await uiContext;
             if (!Active(state, generation) || state->loadSerial.load() != loadTicket) co_return;
             if (loadStop.stop_requested())
@@ -568,7 +570,7 @@ namespace winrt::Folia
                 co_return;
             }
             if (loadFailure) std::rethrow_exception(loadFailure);
-            if (state->renderer->MatchesMathPreparationContext(context)) break;
+            if (state->renderer->MatchesLayoutPreparationContext(context)) break;
             // Theme and media changes invalidate the background preparation.
             // A resize is handled by the viewport when it adopts the result.
             preparation.reset();
@@ -586,7 +588,7 @@ namespace winrt::Folia
             state->reloadState.Reset(readVersion, loadedFingerprint);
         if (state->renderer)
         {
-            state->renderer->AdoptMathPreparation(std::move(preparation));
+            state->renderer->AdoptLayoutPreparation(std::move(preparation));
             state->renderer->SetScrollOffset(scrollOffset);
         }
         // UI notifications synchronously query IsLoading and may render the

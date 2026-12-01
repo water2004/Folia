@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "editor/reading/ReadingView.h"
 #include "localization/Localization.h"
 
 import folia.core.search;
@@ -27,7 +28,7 @@ namespace winrt::Folia::implementation
         if (!HasActiveEditor()) return;
         if (SettingsActive()) ReturnToDocumentTab();
         FindReplaceBar().Visibility(Microsoft::UI::Xaml::Visibility::Visible);
-        ReplaceControls().Visibility(replace
+        ReplaceControls().Visibility(replace && !IsReadingActive()
             ? Microsoft::UI::Xaml::Visibility::Visible
             : Microsoft::UI::Xaml::Visibility::Collapsed);
         FindQueryBox().Focus(Microsoft::UI::Xaml::FocusState::Programmatic);
@@ -42,8 +43,9 @@ namespace winrt::Folia::implementation
         editorSession().ClearSearch();
         activeSearchMatch.reset();
         searchMatchCount = 0;
+        if (auto view = ActiveReadingView()) view->SetSearchHighlights({});
         RenderEditorSurface();
-        EditorSurface().Focus(Microsoft::UI::Xaml::FocusState::Programmatic);
+        FocusDocumentPresentation();
     }
 
     void MainWindow::RefreshSearch(bool activateMatch)
@@ -52,7 +54,7 @@ namespace winrt::Folia::implementation
             || FindReplaceBar().Visibility() == Microsoft::UI::Xaml::Visibility::Collapsed) return;
         updatingSearch = true;
         auto query = SearchText(FindQueryBox().Text());
-        auto summary = editorSession().Search(query, CurrentSearchOptions());
+        auto summary = editorSession().Search(query, CurrentSearchOptions(), IsReadingActive());
         searchMatchCount = summary.matchCount;
         if (summary.error)
         {
@@ -69,11 +71,7 @@ namespace winrt::Folia::implementation
         {
             if (!activeSearchMatch || *activeSearchMatch >= summary.matchCount)
                 activeSearchMatch = 0;
-            if (activateMatch && editorSession().ActivateSearchMatch(*activeSearchMatch))
-            {
-                textInputController.NotifySelectionChanged();
-                editorRenderer.ScrollToPosition(editorSession().Selection().active);
-            }
+            if (activateMatch) PresentSearchResult(*activeSearchMatch);
             FindMatchCountText().Text(LocalizeFormat(
                 L"FindResultCount",
                 {winrt::to_hstring(*activeSearchMatch + 1), winrt::to_hstring(summary.matchCount)}));
@@ -83,6 +81,7 @@ namespace winrt::Folia::implementation
         ReplaceCurrentButton().IsEnabled(summary.matchCount != 0 && !summary.error);
         ReplaceAllButton().IsEnabled(summary.matchCount != 0 && !summary.error);
         updatingSearch = false;
+        if (auto view = ActiveReadingView()) view->SetSearchHighlights(editorSession().RenderFrame().searchHighlights);
         RenderEditorSurface();
     }
 
@@ -95,18 +94,33 @@ namespace winrt::Folia::implementation
         else
             current = (current + 1) % searchMatchCount;
         activeSearchMatch = current;
-        if (!editorSession().ActivateSearchMatch(current)) return;
         FindMatchCountText().Text(LocalizeFormat(
             L"FindResultCount",
             {winrt::to_hstring(current + 1), winrt::to_hstring(searchMatchCount)}));
-        textInputController.NotifySelectionChanged();
-        editorRenderer.ScrollToPosition(editorSession().Selection().active);
+        PresentSearchResult(current);
         RenderEditorSurface();
+    }
+
+    void MainWindow::PresentSearchResult(std::size_t index)
+    {
+        if (auto view = ActiveReadingView())
+        {
+            if (auto position = editorSession().HighlightSearchMatch(index))
+            {
+                view->SetSearchHighlights(editorSession().RenderFrame().searchHighlights);
+                view->ScrollTo(*position, EditorScrollAlignment::Nearest);
+            }
+        }
+        else if (editorSession().ActivateSearchMatch(index))
+        {
+            textInputController.NotifySelectionChanged();
+            editorRenderer.ScrollToPosition(editorSession().Selection().active);
+        }
     }
 
     void MainWindow::ReplaceCurrentSearchMatch()
     {
-        if (!activeSearchMatch) return;
+        if (!activeSearchMatch || IsReadingActive()) return;
         auto query = SearchText(FindQueryBox().Text());
         auto replacement = SearchText(ReplaceTextBox().Text());
         if (!editorSession().ReplaceSearchMatch(
@@ -119,6 +133,7 @@ namespace winrt::Folia::implementation
 
     void MainWindow::ReplaceAllSearchMatches()
     {
+        if (IsReadingActive()) return;
         auto query = SearchText(FindQueryBox().Text());
         auto replacement = SearchText(ReplaceTextBox().Text());
         if (!editorSession().ReplaceAllSearchMatches(

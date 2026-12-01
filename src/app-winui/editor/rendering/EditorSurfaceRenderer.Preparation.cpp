@@ -9,26 +9,26 @@ import folia.markdown.utf;
 
 namespace winrt::Folia
 {
-    EditorMathPreparationContext EditorSurfaceRenderer::CaptureMathPreparationContext() const
+    EditorLayoutPreparationContext EditorSurfaceRenderer::CaptureLayoutPreparationContext() const
     {
         ::Microsoft::WRL::ComPtr<ID2D1DeviceContext5> svgContext;
         if (resources.d2dContext) resources.d2dContext.As(&svgContext);
         return {themeProfile, themeRevision, resources.surfaceWidthDip, resources.surfaceHeightDip,
-            resources.Ready(), static_cast<bool>(svgContext), mediaSettings, {}, textLayout};
+            resources.Ready(), static_cast<bool>(svgContext), mediaSettings, {}, textLayout, paragraphs};
     }
 
-    bool EditorSurfaceRenderer::MatchesMathPreparationContext(EditorMathPreparationContext const& context) const
+    bool EditorSurfaceRenderer::MatchesLayoutPreparationContext(EditorLayoutPreparationContext const& context) const
     {
         return context.ready && resources.Ready() && context.themeRevision == themeRevision
-            && context.media == mediaSettings;
+            && context.media == mediaSettings && context.paragraphs == paragraphs;
     }
 
-    std::unique_ptr<EditorMathPreparation> EditorSurfaceRenderer::PrepareMath(
-        detail::EditorRenderFrame const& frame, EditorMathPreparationContext const& context,
+    std::unique_ptr<EditorLayoutPreparation> EditorSurfaceRenderer::PrepareDocumentLayout(
+        detail::EditorRenderFrame const& frame, EditorLayoutPreparationContext const& context,
         std::stop_token stop, std::function<void(std::size_t, std::size_t)> progress)
     {
         if (stop.stop_requested()) throw winrt::hresult_canceled();
-        auto result = std::make_unique<EditorMathPreparation>();
+        auto result = std::make_unique<EditorLayoutPreparation>();
         result->context = context;
         auto sheet = CreateEditorStyleSheet(context.theme, context.textLayout);
         auto metrics = EditorDocumentLayoutMetrics(frame.renderModel, context.surfaceWidth,
@@ -131,7 +131,7 @@ namespace winrt::Folia
         EditorRenderResources measurementResources;
         measurementResources.InitializeTextMeasurement(sheet, context.surfaceWidth, context.surfaceHeight);
         EditorRenderCache measurementCache;
-        EditorTextLayoutEngine engine(measurementResources, sheet);
+        EditorTextLayoutEngine engine(measurementResources, sheet, context.paragraphs, stop);
         EditorSvgPainter svg(measurementResources, measurementCache);
         folia::platform::SvgNormalizer normalizer;
         TreeSitterHighlighter syntax;
@@ -158,10 +158,10 @@ namespace winrt::Folia
         return result;
     }
 
-    void EditorSurfaceRenderer::AdoptMathPreparation(std::unique_ptr<EditorMathPreparation> preparation)
+    void EditorSurfaceRenderer::AdoptLayoutPreparation(std::unique_ptr<EditorLayoutPreparation> preparation)
     {
-        if (!preparation || !MatchesMathPreparationContext(preparation->context))
-            throw std::logic_error("Math preparation context changed before publication");
+        if (!preparation || !MatchesLayoutPreparationContext(preparation->context))
+            throw std::logic_error("Layout preparation context changed before publication");
         ResetDocumentCaches();
         mathJax = std::move(preparation->math);
         preparedDocument = std::move(preparation->document);
@@ -171,9 +171,9 @@ namespace winrt::Folia
         AttachMathCompletion();
     }
 
-    void EditorSurfaceRenderer::SetMathPreparationStopToken(std::stop_token stop)
+    void EditorSurfaceRenderer::SetLayoutPreparationStopToken(std::stop_token stop)
     {
-        mathPreparationStop = stop;
+        layoutPreparationStop = stop;
         mathJax.SetPreparationStopToken(stop);
     }
 }

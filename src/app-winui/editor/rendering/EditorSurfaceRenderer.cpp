@@ -37,6 +37,14 @@ namespace winrt::Folia
         return true;
     }
 
+    void EditorSurfaceRenderer::SetParagraphLayout(folia::ParagraphLayout value)
+    {
+        if (paragraphs == value) return;
+        paragraphs = value;
+        ++themeRevision;
+        ClearPreparedDocument();
+    }
+
     void EditorSurfaceRenderer::RefreshStyleSheet()
     {
         ++themeRevision;
@@ -96,7 +104,7 @@ namespace winrt::Folia
     {
         ResetDocumentCaches();
         mathJax = std::move(cache);
-        mathJax.SetPreparationStopToken(mathPreparationStop);
+        mathJax.SetPreparationStopToken(layoutPreparationStop);
         AttachMathCompletion();
     }
 

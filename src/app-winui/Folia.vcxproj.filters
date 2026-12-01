@@ -22,6 +22,9 @@
     <Filter Include="Editor\Interaction">
       <UniqueIdentifier>{7bb05fe1-267a-4881-85b4-b98e989413ef}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Editor\Reading">
+      <UniqueIdentifier>{D818D1AD-7271-43C0-A2D2-96B18DAD18ED}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Editor\Rendering">
       <UniqueIdentifier>{8b8ff884-cf1c-4a02-b084-f8f3d6c26263}</UniqueIdentifier>
     </Filter>
@@ -255,8 +258,8 @@
     <ClInclude Include="workspace\FolderExplorerController.h">
       <Filter>Workspace</Filter>
     </ClInclude>
-    <ClInclude Include="editor\rendering\media\EditorMathPreparation.h">
-      <Filter>Editor\Rendering\Media</Filter>
+    <ClInclude Include="editor\rendering\layout\EditorLayoutPreparation.h">
+      <Filter>Editor\Rendering\Layout</Filter>
     </ClInclude>
     <ClCompile Include="settings\storage\CompletionPromptSettings.cpp">
       <Filter>Settings\Storage</Filter>
@@ -329,6 +332,15 @@
     </ClCompile>
     <ClCompile Include="MainWindow.Print.cpp">
       <Filter>Application Shell</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow.Reading.cpp">
+      <Filter>Application Shell</Filter>
+    </ClCompile>
+    <ClCompile Include="editor\reading\ReadingView.cpp">
+      <Filter>Editor\Reading</Filter>
+    </ClCompile>
+    <ClCompile Include="editor\reading\ReadingView.Input.cpp">
+      <Filter>Editor\Reading</Filter>
     </ClCompile>
     <ClCompile Include="agent\ChatJournal.cpp">
       <Filter>Agent Chat</Filter>
@@ -1101,6 +1113,9 @@
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Document.cpp">
       <Filter>Editor\Rendering</Filter>
     </ClCompile>
+    <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Preparation.cpp">
+      <Filter>Editor\Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Interaction.cpp">
       <Filter>Editor\Rendering</Filter>
     </ClCompile>
@@ -1360,6 +1375,9 @@
     </ClInclude>
     <ClInclude Include="export\PrintView.h">
       <Filter>Export</Filter>
+    </ClInclude>
+    <ClInclude Include="editor\reading\ReadingView.h">
+      <Filter>Editor\Reading</Filter>
     </ClInclude>
     <ClInclude Include="workspace\EditorSidebarController.h">
       <Filter>Workspace</Filter>

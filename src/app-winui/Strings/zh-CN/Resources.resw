@@ -83,7 +83,7 @@
   <data name="StatusParsingInline" xml:space="preserve"><value>正在解析 {0} 的行内语法…</value></data>
   <data name="StatusIndexingDocument" xml:space="preserve"><value>正在准备 {0} 的文档数据…</value></data>
   <data name="StatusBuildingRenderModel" xml:space="preserve"><value>正在准备 {0} 的文档显示…</value></data>
-  <data name="StatusPreparingMath" xml:space="preserve"><value>正在准备 {0} 的公式与布局…</value></data>
+  <data name="StatusPreparingLayout" xml:space="preserve"><value>正在准备 {0} 的公式与布局…</value></data>
   <data name="StatusOpenedFile" xml:space="preserve"><value>已打开 {0}</value></data>
   <data name="StatusReloadedFile" xml:space="preserve"><value>已重新加载 {0}</value></data>
   <data name="StatusReloadFailed" xml:space="preserve"><value>重新加载失败：{0}</value></data>
@@ -675,6 +675,14 @@
   <data name="PrintMargin" xml:space="preserve"><value>页边距（毫米）</value></data>
   <data name="PrintFont" xml:space="preserve"><value>字号（%）</value></data>
   <data name="PrintLineSpacing" xml:space="preserve"><value>行距（%）</value></data>
+  <data name="PrintParagraphLayout" xml:space="preserve"><value>段落断行</value></data>
+  <data name="PrintParagraphStandard" xml:space="preserve"><value>标准</value></data>
+  <data name="PrintParagraphOptimal" xml:space="preserve"><value>Knuth–Plass</value></data>
+  <data name="ReadingMode" xml:space="preserve"><value>阅读模式</value></data>
+  <data name="ReadingLeave" xml:space="preserve"><value>退出阅读模式</value></data>
+  <data name="ReadingReflowing" xml:space="preserve"><value>正在重新排版…</value></data>
+  <data name="ReadingReflowFailed" xml:space="preserve"><value>无法完成排版</value></data>
+  <data name="ReadingRetry" xml:space="preserve"><value>重试排版</value></data>
   <data name="PrintPageNumbers" xml:space="preserve"><value>页码</value></data>
   <data name="PrintNumberPosition" xml:space="preserve"><value>页脚位置</value></data>
   <data name="PrintNoNumbers" xml:space="preserve"><value>无</value></data>

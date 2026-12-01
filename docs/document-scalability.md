@@ -44,3 +44,25 @@ Portable core results do not validate DirectWrite, WinUI scrolling, native input
 or GPU/resource behavior. Keep those claims tied to Windows application tests.
 The test harness and retained benchmark evidence are documented with their
 owners in the tools and tests directories.
+
+## Reading and print paragraph layout
+
+The paragraph optimizer in `folia.core.paragraph_breaks` takes measured
+advances, break opportunities, glue and penalties. The Windows text adapter
+gets these from DirectWrite clusters. It retains Unicode breaking rules and
+keeps Markdown hard breaks. It inserts the chosen wraps into the display
+projection only, with block-local source positions preserved for selection,
+links and navigation. Latin word spaces and Han character gaps participate in
+adjustment. Mixed Han–Latin and Han–formula gaps are measured separately.
+Punctuation uses the available side bearings of the shaped glyph. An inline
+formula that fits the measure remains one box. The optimizer uses the
+paragraph algorithm described by [Knuth and Plass](https://doi.org/10.1002/spe.4380111102).
+Long unbreakable runs use DirectWrite's wrapping. Code blocks, tables and
+standalone media retain their own layout rules.
+
+Reading mode is a workspace view property. The reading presentation
+coalesces width and typography changes, calculates compact geometry on a
+worker, and publishes only the current request. The background document
+preparation path shapes the same projected text used for painting. The UI
+retains its own Direct2D objects and materializes the visible blocks. Print
+can opt into the same paragraph layout during its own pagination.

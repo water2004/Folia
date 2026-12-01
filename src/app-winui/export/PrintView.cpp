@@ -104,7 +104,7 @@ namespace winrt::Folia
             Grid row;
             row.ColumnSpacing(8);
             ColumnWidth(row, GridUnitType::Star);
-            ColumnWidth(row, GridUnitType::Pixel, 116);
+            ColumnWidth(row, GridUnitType::Pixel, 132);
             auto label = Label(Localize(name), 13);
             label.TextWrapping(TextWrapping::Wrap);
             Automation::AutomationProperties::SetLabeledBy(field, label);
@@ -218,11 +218,14 @@ namespace winrt::Folia
         NumberOptions(margin_, L"PrintMargin", 10, 35, settings_.marginMm);
         NumberOptions(font_, L"PrintFont", 75, 160, settings_.text.font, 5);
         NumberOptions(lineSpacing_, L"PrintLineSpacing", 60, 170, settings_.text.lineSpacing, 5);
+        AddChoices(paragraphs_, L"PrintParagraphLayout",
+            {Localize(L"PrintParagraphStandard"), Localize(L"PrintParagraphOptimal")}, 0);
         SettingRow(layout, L"PrintPaper", paper_);
         SettingRow(layout, L"PrintOrientation", orientation_);
         SettingRow(layout, L"PrintMargin", margin_);
         SettingRow(layout, L"PrintFont", font_);
         SettingRow(layout, L"PrintLineSpacing", lineSpacing_);
+        SettingRow(layout, L"PrintParagraphLayout", paragraphs_);
         auto pages = Section(fields, L"PrintPageNumbers");
         AddChoices(numbering_, L"PrintNumberPosition", {Localize(L"PrintNoNumbers"), Localize(L"PrintLeft"),
             Localize(L"PrintCenter"), Localize(L"PrintRight")}, 0);
@@ -301,7 +304,7 @@ namespace winrt::Folia
             }
         });
         auto change = [weak](auto const&, auto const&) { if (auto self = weak.lock()) self->UpdateSettings(); };
-        for (auto const& combo : {paper_, orientation_, numbering_}) combo.SelectionChanged(change);
+        for (auto const& combo : {paper_, orientation_, paragraphs_, numbering_}) combo.SelectionChanged(change);
         for (auto const& number : {margin_, font_, lineSpacing_, startNumber_}) number.ValueChanged(change);
         for (auto const& field : {title_, subtitle_, author_}) field.TextChanged(change);
         cover_.Toggled(change);
@@ -408,6 +411,8 @@ namespace winrt::Folia
         value.marginMm = Number(margin_, value.marginMm);
         value.text.font = Number(font_, value.text.font);
         value.text.lineSpacing = Number(lineSpacing_, value.text.lineSpacing);
+        value.paragraphs = paragraphs_.SelectedIndex() == 1
+            ? folia::ParagraphLayout::Optimal : folia::ParagraphLayout::Standard;
         value.pageNumbers = static_cast<PrintPageNumbers>((std::max)(0, numbering_.SelectedIndex()));
         value.firstNumber = Number(startNumber_, value.firstNumber);
         value.cover = cover_.IsOn();
@@ -595,7 +600,7 @@ namespace winrt::Folia
     void PrintView::UpdateActions()
     {
         const bool busy = picking_ || saving_;
-        for (auto const& control : {paper_.as<Control>(), orientation_.as<Control>(), margin_.as<Control>(),
+        for (auto const& control : {paper_.as<Control>(), orientation_.as<Control>(), paragraphs_.as<Control>(), margin_.as<Control>(),
             font_.as<Control>(), lineSpacing_.as<Control>(), numbering_.as<Control>(), cover_.as<Control>(),
             title_.as<Control>(), subtitle_.as<Control>(), author_.as<Control>()})
             control.IsEnabled(!busy);

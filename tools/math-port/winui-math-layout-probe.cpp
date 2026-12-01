@@ -90,7 +90,7 @@ namespace
                   << " peak-working-bytes=" << memory.peakWorkingSet << '\n';
     }
 
-    float DocumentWidth(EditorMathPreparationContext const& context)
+    float DocumentWidth(EditorLayoutPreparationContext const& context)
     {
         return EditorDocumentContentWidth(context.surfaceWidth,
             context.theme.layout.document_horizontal_padding);
@@ -136,7 +136,7 @@ namespace
     }
 
     void CheckReadingLayout(detail::EditorRenderFrame const& frame,
-        EditorMathPreparation& preparation, std::size_t index)
+        EditorLayoutPreparation& preparation, std::size_t index)
     {
         auto const& context = preparation.context;
         auto sheet = CreateEditorStyleSheet(context.theme);
@@ -191,18 +191,18 @@ namespace
         // Publication checks stay with the test-only reader-resource path.
         EditorSurfaceRenderer publicationRenderer;
         publicationRenderer.InitializeForPrint({});
-        const auto publicationContext = publicationRenderer.CaptureMathPreparationContext();
-        auto matching = EditorSurfaceRenderer::PrepareMath(frame, publicationContext, {}, {});
+        const auto publicationContext = publicationRenderer.CaptureLayoutPreparationContext();
+        auto matching = EditorSurfaceRenderer::PrepareDocumentLayout(frame, publicationContext, {}, {});
         WaitForIdleBounded(matching->math);
-        publicationRenderer.AdoptMathPreparation(std::move(matching));
-        Require(publicationRenderer.MatchesMathPreparationContext(publicationContext),
+        publicationRenderer.AdoptLayoutPreparation(std::move(matching));
+        Require(publicationRenderer.MatchesLayoutPreparationContext(publicationContext),
             "renderer adopts math results with the current publication context");
         auto changedContext = publicationContext;
         changedContext.surfaceWidth += 1.0f;
-        auto mismatched = EditorSurfaceRenderer::PrepareMath(frame, changedContext, {}, {});
+        auto mismatched = EditorSurfaceRenderer::PrepareDocumentLayout(frame, changedContext, {}, {});
         WaitForIdleBounded(mismatched->math);
         bool rejected = false;
-        try { publicationRenderer.AdoptMathPreparation(std::move(mismatched)); }
+        try { publicationRenderer.AdoptLayoutPreparation(std::move(mismatched)); }
         catch (std::logic_error const&) { rejected = true; }
         Require(rejected, "renderer rejects math results prepared at another width");
         std::cout << "reading lines=" << firstLines.size() << " repeated-placements=stable\n";
@@ -218,13 +218,13 @@ namespace
 
         EditorSurfaceRenderer publicationRenderer;
         publicationRenderer.InitializeForPrint({});
-        auto context = publicationRenderer.CaptureMathPreparationContext();
-        auto initial = EditorSurfaceRenderer::PrepareMath(initialFrame, context, {}, {});
+        auto context = publicationRenderer.CaptureLayoutPreparationContext();
+        auto initial = EditorSurfaceRenderer::PrepareDocumentLayout(initialFrame, context, {}, {});
         auto initialStats = initial->math.Snapshot();
         Require(initial->formulaCount == 0 && initialStats.nativeRenders == 0
                 && initialStats.pending == 0 && initialStats.backingPath.empty(),
             "plain document math preparation has no formulas, worker jobs, or cache file");
-        publicationRenderer.AdoptMathPreparation(std::move(initial));
+        publicationRenderer.AdoptLayoutPreparation(std::move(initial));
 
         auto const insertion = std::u32string(U"$x+1$");
         auto const sourceStart = session.EditableSource(owner)->size();
@@ -242,12 +242,12 @@ namespace
         auto const& editedBlock = editedFrame.renderModel.blocks.front();
         auto const caret = editedFrame.selection.active;
         Require(caret.container_id == owner, "caret remains in the original edited container");
-        auto editedMath = EditorSurfaceRenderer::PrepareMath(editedFrame, context, {}, {});
+        auto editedMath = EditorSurfaceRenderer::PrepareDocumentLayout(editedFrame, context, {}, {});
         Require(editedMath->formulaCount == 1,
             "unified math scan discovers a formula added after plain-document preparation");
         WaitForIdleBounded(editedMath->math);
         auto const editedFormulaCount = editedMath->formulaCount;
-        publicationRenderer.AdoptMathPreparation(std::move(editedMath));
+        publicationRenderer.AdoptLayoutPreparation(std::move(editedMath));
 
         auto const sheet = CreateEditorStyleSheet(context.theme);
         const auto contentWidth = DocumentWidth(context);
@@ -391,7 +391,7 @@ namespace
             source.assign(std::istreambuf_iterator<char>(file), {});
         }
         else for (auto const& formula : tex) source += "Formula $" + formula + "$\n\n";
-        EditorMathPreparationContext context;
+        EditorLayoutPreparationContext context;
         context.theme = folia::default_theme_profile(folia::Theme::Light);
         context.surfaceWidth = 900;
         context.surfaceHeight = 600;
@@ -403,7 +403,7 @@ namespace
             session.SetText(winrt::to_hstring(source));
             auto parsed = milliseconds(start);
             start = Clock::now();
-            auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             auto elapsed = milliseconds(start);
             auto stats = prepared->math.Snapshot();
             Require(stats.pending == 0 && stats.residentSvgBytes == 0, "benchmark leaves no pending work or resident SVG");
@@ -464,7 +464,7 @@ namespace
         }), "sample includes an indented list flow");
         ReportStage("rich-model", std::chrono::steady_clock::now() - stageStart);
 
-        const EditorMathPreparationContext baseContext{
+        const EditorLayoutPreparationContext baseContext{
             folia::default_theme_profile(), 1, 1280.0f, 1000.0f, true };
         auto narrowContext = baseContext;
         narrowContext.surfaceWidth = 300.0f;
@@ -473,7 +473,7 @@ namespace
         wideContext.surfaceWidth = 1100.0f;
 
         stageStart = std::chrono::steady_clock::now();
-        auto narrow = EditorSurfaceRenderer::PrepareMath(frame, narrowContext, {}, {});
+        auto narrow = EditorSurfaceRenderer::PrepareDocumentLayout(frame, narrowContext, {}, {});
         Require(narrow->formulaCount > 0, "narrow math scan finds formulas across rich block types");
         Require(narrow->math.Snapshot().nativeSessionActive
                 && narrow->math.Snapshot().residentSvgBytes == 0,
@@ -484,7 +484,7 @@ namespace
             "narrow math preparation preserves exact source and render model identities");
 
         stageStart = std::chrono::steady_clock::now();
-        auto wide = EditorSurfaceRenderer::PrepareMath(frame, wideContext, {}, {});
+        auto wide = EditorSurfaceRenderer::PrepareDocumentLayout(frame, wideContext, {}, {});
         WaitForIdleBounded(wide->math);
         ReportStage("rich-wide-math", std::chrono::steady_clock::now() - stageStart);
         Require(session.TextUtf8() == originalText && Stamp(frame) == originalStamps,
@@ -513,7 +513,7 @@ namespace
         bool cancelled = false;
         try
         {
-            (void)EditorSurfaceRenderer::PrepareMath(frame, narrowContext,
+            (void)EditorSurfaceRenderer::PrepareDocumentLayout(frame, narrowContext,
                 cancellation.get_token(), {});
         }
         catch (winrt::hresult_canceled const&) { cancelled = true; }
@@ -526,7 +526,7 @@ namespace
         auto largePlainFrame = largePlainSession.RenderFrame();
         Require(largePlainFrame.renderModel.virtualized, "large plain fixture uses model virtualization");
         stageStart = std::chrono::steady_clock::now();
-        auto plain = EditorSurfaceRenderer::PrepareMath(largePlainFrame, narrowContext, {}, {});
+        auto plain = EditorSurfaceRenderer::PrepareDocumentLayout(largePlainFrame, narrowContext, {}, {});
         WaitForIdleBounded(plain->math);
         ReportStage("large-plain-math", std::chrono::steady_clock::now() - stageStart);
         auto plainStats = plain->math.Snapshot();
@@ -541,7 +541,7 @@ namespace
         auto largeFrame = largeSession.RenderFrame();
         Require(largeFrame.renderModel.virtualized, "large math fixture uses model virtualization");
         stageStart = std::chrono::steady_clock::now();
-        auto large = EditorSurfaceRenderer::PrepareMath(largeFrame, narrowContext, {}, {});
+        auto large = EditorSurfaceRenderer::PrepareDocumentLayout(largeFrame, narrowContext, {}, {});
         WaitForIdleBounded(large->math);
         ReportStage("large-math-prewarm", std::chrono::steady_clock::now() - stageStart);
         Require(large->formulaCount == 4100,
@@ -558,7 +558,7 @@ namespace
             distinctSource += L"Formula $x+" + std::to_wstring(i) + L"$\n\n";
         distinctSession.SetText(winrt::hstring(distinctSource));
         auto distinctFrame = distinctSession.RenderFrame();
-        auto distinct = EditorSurfaceRenderer::PrepareMath(distinctFrame, narrowContext, {}, {});
+        auto distinct = EditorSurfaceRenderer::PrepareDocumentLayout(distinctFrame, narrowContext, {}, {});
         auto distinctStats = distinct->math.Snapshot();
         Require(distinct->formulaCount == 512 && distinctStats.nativeRenders == 512
                 && distinctStats.nativeBatches == 16 && distinctStats.pending == 0
@@ -570,7 +570,7 @@ namespace
         for (int i = 0; i < 80; ++i) oneBlockSource += L"$y+" + std::to_wstring(i) + L"$ ";
         oneBlockSession.SetText(winrt::hstring(oneBlockSource));
         auto oneBlockFrame = oneBlockSession.RenderFrame();
-        auto oneBlock = EditorSurfaceRenderer::PrepareMath(oneBlockFrame, narrowContext, {}, {});
+        auto oneBlock = EditorSurfaceRenderer::PrepareDocumentLayout(oneBlockFrame, narrowContext, {}, {});
         auto oneBlockStats = oneBlock->math.Snapshot();
         Require(oneBlock->formulaCount == 80 && oneBlockStats.entries == 80
                 && oneBlockStats.nativeRenders == 80 && oneBlockStats.nativeBatches == 3

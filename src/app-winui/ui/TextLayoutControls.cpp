@@ -23,7 +23,8 @@ namespace winrt::Folia::ui
         }
     }
 
-    TextLayoutControls::TextLayoutControls(hstring const& heading, TextLayoutOptions const& options, Change changed, bool compact)
+    TextLayoutControls::TextLayoutControls(hstring const& heading, TextLayoutOptions const& options,
+        Change changed, bool compact, Adjustment adjustment)
         : changed_(std::move(changed))
     {
         constexpr wchar_t const* labels[]{L"TextLayoutFont", L"TextLayoutLineSpacing", L"TextLayoutMargin"};
@@ -107,6 +108,19 @@ namespace winrt::Folia::ui
                 value.*range.value = TextLayoutPercent(args.NewValue(), range);
                 Publish(value);
             });
+            if (adjustment)
+            {
+                slider.AddHandler(UIElement::PointerPressedEvent(), box_value(Input::PointerEventHandler(
+                    [adjustment](auto const& sender, Input::PointerRoutedEventArgs const& args) {
+                        if (args.GetCurrentPoint(sender.template as<UIElement>()).Properties().IsLeftButtonPressed())
+                            adjustment(true);
+                    })), true);
+                auto release = box_value(Input::PointerEventHandler(
+                    [adjustment](auto const&, auto const&) { adjustment(false); }));
+                for (auto event : {UIElement::PointerReleasedEvent(), UIElement::PointerCanceledEvent(),
+                    UIElement::PointerCaptureLostEvent()})
+                    slider.AddHandler(event, release, true);
+            }
         }
         SetOptions(options);
         resetClick_ = reset_.Click(auto_revoke, [this](auto const&, auto const&) { Publish({}); });
@@ -161,9 +175,11 @@ namespace winrt::Folia::ui
     }
 
     std::unique_ptr<TextLayoutControls> AttachTextLayoutFlyout(
-        Button const& button, TextLayoutOptions const& options, TextLayoutControls::Change changed)
+        Button const& button, TextLayoutOptions const& options, TextLayoutControls::Change changed,
+        TextLayoutControls::Adjustment adjustment)
     {
-        auto panel = std::make_unique<TextLayoutControls>(Localize(L"TextLayout"), options, std::move(changed), true);
+        auto panel = std::make_unique<TextLayoutControls>(
+            Localize(L"TextLayout"), options, std::move(changed), true, adjustment);
         button.Content(MakeWorkspaceIcon(WorkspaceIcon::TextLayout, L"FoliaShellForegroundBrush"));
         auto label = Localize(L"TextLayout");
         Automation::AutomationProperties::SetName(button, label);
@@ -172,6 +188,8 @@ namespace winrt::Folia::ui
         flyout.Placement(Primitives::FlyoutPlacementMode::BottomEdgeAlignedRight);
         flyout.FlyoutPresenterStyle(panel->PresenterStyle());
         flyout.Content(panel->Element());
+        if (adjustment)
+            flyout.Closed([adjustment = std::move(adjustment)](auto const&, auto const&) { adjustment(false); });
         button.Flyout(flyout);
         return panel;
     }

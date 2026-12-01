@@ -264,6 +264,7 @@
                     </Button.Flyout>
                 </Button>
                 <ToggleButton x:Name="SourceModeButton" Style="{StaticResource WorkspacePaneToggleStyle}"/>
+                <ToggleButton x:Name="ReadingModeButton" Style="{StaticResource WorkspacePaneToggleStyle}" Visibility="Collapsed"/>
                 <Button x:Name="ReadingTextLayoutButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                 <Button x:Name="SplitEditorButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
             </StackPanel>
@@ -332,6 +333,8 @@
         <Grid x:Name="WorkspaceHost" Grid.Row="1">
                 <Grid x:Name="DocumentPages">
                 <ContentControl x:Name="AgentChatHost" Visibility="Collapsed"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                <ContentControl x:Name="ReadingModeHost" Visibility="Collapsed"
                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                 <Grid x:Name="EditorPane">
 
@@ -522,11 +525,14 @@
                         <Button x:Name="OtherEncoding" FontSize="12" MinHeight="22" Height="22" Padding="5,0" Style="{StaticResource SubtleButtonStyle}"
                                 Foreground="{ThemeResource FoliaShellMutedForegroundBrush}"/>
                         <ToggleButton x:Name="OtherSourceMode" Style="{StaticResource WorkspacePaneToggleStyle}"/>
+                        <ToggleButton x:Name="OtherReadingModeButton" Style="{StaticResource WorkspacePaneToggleStyle}" Visibility="Collapsed"/>
                         <Button x:Name="OtherTextLayoutButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                     </StackPanel>
                 </Grid>
                 <Grid x:Name="OtherDocumentViewport" Grid.Row="1" Background="Transparent" IsTabStop="True" AutomationProperties.AccessibilityView="Content">
                     <ContentControl x:Name="OtherAgentChatHost" Visibility="Collapsed"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                    <ContentControl x:Name="OtherReadingModeHost" Visibility="Collapsed"
                                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                     <Grid x:Name="OtherEditorPane">
                         <Grid x:Name="OtherEditorSurface" Background="Transparent"/>

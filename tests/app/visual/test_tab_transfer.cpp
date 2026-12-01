@@ -8,6 +8,7 @@
 #include "EditorPixelCapture.h"
 #include "MouseInput.h"
 #include "MainWindow.xaml.h"
+#include "editor/reading/ReadingView.h"
 #include "windows/media/images/ImageSource.h"
 #include "workspace/WorkspaceIcons.h"
 #include <dwmapi.h>
@@ -56,6 +57,16 @@ namespace winrt::Folia::implementation {
         static auto GroupTabs(Microsoft::UI::Xaml::Window const& window, EditorGroup group) { return Impl(window)->GroupTabs(group); }
         static auto OtherRenderer(Microsoft::UI::Xaml::Window const& window) { return Impl(window)->otherEditorRenderer.get(); }
         static void ResizeGroups(Microsoft::UI::Xaml::Window const& window, double delta) { Impl(window)->ResizeEditorGroups(delta); }
+        static void Split(Microsoft::UI::Xaml::Window const& window) { Impl(window)->SplitEditor(); }
+        static void ToggleReading(Microsoft::UI::Xaml::Window const& window, std::uint64_t view) {
+            Impl(window)->ToggleReadingMode(view);
+        }
+        static void FindInDocument(Microsoft::UI::Xaml::Window const& window) { Impl(window)->ShowFindBar(false); }
+        static auto Reader(Microsoft::UI::Xaml::Window const& window, std::uint64_t view) {
+            auto const& readers = Impl(window)->readingViews;
+            auto found = readers.find(view);
+            return found == readers.end() ? std::shared_ptr<ReadingView>{} : found->second;
+        }
         static void SelectView(Microsoft::UI::Xaml::Window const& window, std::uint64_t view) { Impl(window)->ActivateView(view); }
         static void CloseView(Microsoft::UI::Xaml::Window const& window, std::uint64_t view) { Impl(window)->CloseEditorViewAsync(view); }
         static bool MoveView(Microsoft::UI::Xaml::Window const& window, std::uint64_t view, EditorGroup group, std::size_t index) {
@@ -1609,6 +1620,101 @@ namespace {
             expect(Access::Transfer(source.window, id, target.window, 0));
             expect(Access::Documents(target.window).Active()->id == id);
         };
+        "reading mode and editor retain their viewports when focus swaps split panes"_test = [] {
+            using winrt::Folia::EditorGroup;
+            OwnedWindow current(App()->CreateMainWindow());
+            auto root = current.window.Content().as<FrameworkElement>();
+            auto& session = Access::Documents(current.window).Active()->editor->session;
+            std::wstring text = L"# Start\n\n";
+            auto appendParagraphs = [&] {
+                for (int index = 0; index < 36; ++index) text += L"Content before the next layout boundary.\n\n";
+            };
+            appendParagraphs();
+            text += L"## Destination\n\n";
+            appendParagraphs();
+            session.SetText(winrt::hstring(text));
+            if (!expect(session.EnterSourceMode())) return;
+            auto heading = session.RenderedOutline().find_item_by_url_fragment("#destination");
+            if (!expect(heading != nullptr)) return;
+            auto destination = heading->position;
+            Access::Split(current.window);
+            auto const& groups = Access::Groups(current.window);
+            auto left = groups.Selected(EditorGroup::Left), right = groups.Selected(EditorGroup::Right);
+            if (!expect(left && right)) return;
+            Access::ResizeGroups(current.window, 85);
+            root.UpdateLayout();
+            Access::ToggleReading(current.window, left);
+            auto reader = Access::Reader(current.window, left);
+            if (!expect(bool(reader))) return;
+            auto veil = TabPart(reader->Element(), L"ReadingReflowOverlay");
+            auto logo = TabPart(reader->Element(), L"ReadingWaitingLogo");
+            auto ring = TabPart(reader->Element(), L"ReadingLayoutProgress");
+            if (!expect(veil && logo && ring)) return;
+            expect(logo.Visibility() == Visibility::Visible && ring.Visibility() == Visibility::Collapsed);
+            bool sawProgress = false, overlapped = false;
+            auto visibility = UIElement::VisibilityProperty();
+            auto progressToken = ring.RegisterPropertyChangedCallback(visibility, [&](auto const&, auto const&) {
+                if (ring.Visibility() == Visibility::Visible) {
+                    sawProgress = true;
+                    overlapped |= logo.Visibility() == Visibility::Visible;
+                }
+            });
+            auto removeProgressObserver = wil::scope_exit([&] { ring.UnregisterPropertyChangedCallback(visibility, progressToken); });
+            reader->ScrollTo(destination, winrt::Folia::EditorScrollAlignment::Start);
+            auto activeHost = root.FindName(L"ReadingModeHost").as<Controls::ContentControl>();
+            auto otherHost = root.FindName(L"OtherReadingModeHost").as<Controls::ContentControl>();
+            Access::SelectView(current.window, left);
+            expect(activeHost.Content() == reader->Element());
+            root.UpdateLayout();
+            Access::SelectView(current.window, right);
+            expect(otherHost.Content() == reader->Element());
+            Pump([&] { return veil.Visibility() == Visibility::Collapsed; });
+            auto readingOffset = reader->Viewport().offset;
+            expect(readingOffset > 500.f) << "the queued navigation should land at the distant heading" << readingOffset;
+            expect(sawProgress && !overlapped);
+
+            // Find changes the active pane's height. Its column and typeset
+            // width stay the same when the reader becomes active.
+            Access::FindInDocument(current.window);
+            root.UpdateLayout();
+            auto& renderer = Access::Renderer(current.window);
+            renderer.SetScrollOffset(740.f);
+            Access::Render(current.window);
+            auto editingOffset = renderer.ScrollOffset();
+            expect(editingOffset > 500.f);
+            unsigned reflows = 0;
+            auto token = veil.RegisterPropertyChangedCallback(visibility, [&](auto const&, auto const&) {
+                if (veil.Visibility() == Visibility::Visible) ++reflows;
+            });
+            auto removeObserver = wil::scope_exit([&] { veil.UnregisterPropertyChangedCallback(visibility, token); });
+            auto awaitShellFrame = [&] {
+                bool presented = false;
+                auto viewportUpdated = std::make_shared<bool>();
+                auto rendered = Media::CompositionTarget::Rendered(winrt::auto_revoke,
+                    [&](auto const&, auto const&) { presented = true; });
+                root.InvalidateArrange();
+                if (!expect(current.window.DispatcherQueue().TryEnqueue(
+                        winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                        [viewportUpdated] { *viewportUpdated = true; }))) return;
+                Pump([&] { return presented && *viewportUpdated; });
+            };
+            for (int cycle = 0; cycle < 3; ++cycle) {
+                Access::SelectView(current.window, left);
+                awaitShellFrame();
+                auto passiveEditor = Access::OtherRenderer(current.window);
+                if (!expect(passiveEditor != nullptr)) return;
+                expect(std::abs(passiveEditor->ScrollOffset() - editingOffset) < 2.f);
+                Access::SelectView(current.window, right);
+                awaitShellFrame();
+                expect(std::abs(renderer.ScrollOffset() - editingOffset) < 2.f);
+                expect(std::abs(reader->Viewport().offset - readingOffset) < 2.f);
+            }
+            expect(reflows == 0_u);
+            expect(Access::Reader(current.window, left) == reader);
+            expect(!Access::Reader(current.window, right));
+            expect(session.IsSourceMode());
+        };
+
         "workspace operation progress presents the reported percentage and cancellation in the editor"_test = [] {
             OwnedWindow current(App()->CreateMainWindow());
             auto root = current.window.Content().as<FrameworkElement>();

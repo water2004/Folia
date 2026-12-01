@@ -18,11 +18,14 @@ namespace winrt::Folia
             Render render);
         void Detach();
         void Refresh();
+        void Refresh(folia::Outline const& outline);
         void SyncViewport();
-        void SelectOutline(winrt::Windows::Foundation::IInspectable const& selectedItem);
+        void SyncViewport(folia::RenderModel const& model, std::optional<folia::TextPosition> position, bool atEnd);
+        void SelectOutline(winrt::Windows::Foundation::IInspectable const& selectedItem,
+            std::function<void(folia::TextPosition)> const& navigate = {});
 
     private:
-        void RefreshOutline();
+        void SelectViewportHeading(folia::RenderModel const& model, std::optional<folia::TextPosition> position, bool atEnd);
 
         EditorSession* session_ = nullptr;
         EditorSurfaceRenderer* renderer_ = nullptr;

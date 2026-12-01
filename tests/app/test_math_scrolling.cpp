@@ -110,9 +110,9 @@ namespace
             session.SetText(winrt::hstring(source));
             renderer.Initialize(panel);
             renderer.Resize(panel, 900, 600);
-            auto context = renderer.CaptureMathPreparationContext();
-            auto preparation = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
-            renderer.AdoptMathPreparation(std::move(preparation));
+            auto context = renderer.CaptureLayoutPreparationContext();
+            auto preparation = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
+            renderer.AdoptLayoutPreparation(std::move(preparation));
             std::size_t callbacks = 0;
             std::size_t depth = 0;
             std::size_t maximumDepth = 0;
@@ -182,8 +182,8 @@ namespace
             auto selection = session.Selection();
             renderer.Initialize(panel);
             renderer.Resize(panel, 900, 600);
-            renderer.AdoptMathPreparation(EditorSurfaceRenderer::PrepareMath(
-                session.RenderFrame(), renderer.CaptureMathPreparationContext(), {}, {}));
+            renderer.AdoptLayoutPreparation(EditorSurfaceRenderer::PrepareDocumentLayout(
+                session.RenderFrame(), renderer.CaptureLayoutPreparationContext(), {}, {}));
             std::size_t frames = 0;
             std::size_t depth = 0;
             std::size_t maximumDepth = 0;

@@ -25,21 +25,21 @@ namespace winrt::Folia::implementation
         }
     }
 
-    std::shared_ptr<EditorPrintSource const> MainWindow::CapturePrintSource(std::uint64_t id)
+    std::shared_ptr<EditorPrintSource const> MainWindow::CapturePrintSource(std::uint64_t id, bool rendered)
     {
         auto tab = workspaceDocuments.Find(id);
         if (!tab || !tab->editor || !tab->editor->loaded) return nullptr;
         auto& editor = tab->editor->session;
         auto name = editor.HasFile() ? editor.DisplayName() : Localize(L"UntitledMarkdown");
         return std::make_shared<EditorPrintSource>(EditorPrintSource{
-            editor.BuildPrintRenderModel(), editor.BaseDirectory(), std::wstring(name),
+            editor.BuildPublicationRenderModel(rendered), editor.BaseDirectory(), std::wstring(name),
             appSettings.media, editor.Revision()});
     }
 
-    std::function<std::shared_ptr<EditorPrintSource const>()> MainWindow::PrintSourceCallback(std::uint64_t id)
+    std::function<std::shared_ptr<EditorPrintSource const>()> MainWindow::PrintSourceCallback(std::uint64_t id, bool rendered)
     {
-        return [weak = get_weak(), id] {
-            if (auto window = weak.get(); window && !window->windowClosed) return window->CapturePrintSource(id);
+        return [weak = get_weak(), id, rendered] {
+            if (auto window = weak.get(); window && !window->windowClosed) return window->CapturePrintSource(id, rendered);
             return std::shared_ptr<EditorPrintSource const>{};
         };
     }
@@ -51,20 +51,25 @@ namespace winrt::Folia::implementation
         {
             textInputController.FocusLeave();
             auto sourceId = workspaceDocuments.Active()->id;
-            auto source = CapturePrintSource(sourceId);
+            auto rendered = IsReadingActive();
+            auto source = CapturePrintSource(sourceId, rendered);
             if (!source) return;
             auto tab = workspaceDocuments.FindPrint(sourceId);
             if (tab)
             {
-                printViews.at(tab->id)->UpdateSource(source);
+                auto const& view = printViews.at(tab->id);
+                view->UpdateSource(source);
+                view->Rehost(WindowHandle(), PrintSourceCallback(sourceId, rendered));
                 tab->printTitle = source->name;
             }
             else
             {
-                auto view = PrintView::Create(WindowHandle(), source, appSettings.textLayouts.reading, PrintSourceCallback(sourceId));
+                auto view = PrintView::Create(
+                    WindowHandle(), source, appSettings.textLayouts.reading, PrintSourceCallback(sourceId, rendered));
                 tab = workspaceDocuments.OpenPrint(sourceId, source->name);
                 printViews.emplace(tab->id, std::move(view));
             }
+            tab->printRendered = rendered;
             auto viewId = FindDocumentView(tab->id);
             if (!viewId)
             {
@@ -116,7 +121,8 @@ namespace winrt::Folia::implementation
         auto element = view.mapped()->Element();
         for (auto const& host : {source.LeftPrintHost(), source.RightPrintHost()})
             if (host.Content() == element) host.Content(nullptr);
-        view.mapped()->Rehost(WindowHandle(), PrintSourceCallback(workspaceDocuments.Find(id)->printSource));
+        auto tab = workspaceDocuments.Find(id);
+        view.mapped()->Rehost(WindowHandle(), PrintSourceCallback(tab->printSource, tab->printRendered));
         printViews.insert(std::move(view));
     }
 }

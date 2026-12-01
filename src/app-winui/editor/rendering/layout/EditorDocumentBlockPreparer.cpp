@@ -555,6 +555,10 @@ namespace winrt::Folia
             prepared.code || prepared.sourceMode, visual.display.ranges);
         prepared.appliedFlow = flowContext.value_or(prepared.intrinsicFlow);
         auto format = textLayoutEngine.FormatFor(prepared.appliedFlow.format);
+        auto prose = !block.source_mode && (block.kind == folia::RenderBlockKind::Text
+            || block.kind == folia::RenderBlockKind::Quote || block.kind == folia::RenderBlockKind::Callout
+            || block.kind == folia::RenderBlockKind::Footnote);
+        auto justify = !block.block_style.text_alignment && prepared.appliedFlow.format == EditorFlowTextFormat::Body;
         visual.layout = textLayoutEngine.CreateFlow(
             visual.display,
             format,
@@ -629,7 +633,7 @@ namespace winrt::Folia
                         || method == DWRITE_LINE_SPACING_METHOD_DEFAULT;
                 if (flowContext && flowContext->naturalLineSpacing)
                     candidate->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_DEFAULT, 0.0f, 0.0f);
-            });
+            }, prose, justify);
         prepared.appliedFlow.naturalLineSpacing = prepared.intrinsicFlow.naturalLineSpacing
             || (flowContext && flowContext->naturalLineSpacing);
         if (visual.layout && !block.source_mode && block.block_style.text_alignment)

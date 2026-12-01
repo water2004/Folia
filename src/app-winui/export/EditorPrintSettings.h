@@ -3,6 +3,7 @@
 #include <string>
 
 import folia.app.text_layout_options;
+import folia.core.paragraph_breaks;
 
 namespace winrt::Folia
 {
@@ -15,6 +16,7 @@ namespace winrt::Folia
         bool landscape = false;
         int marginMm = 18;
         TextLayoutOptions text;
+        folia::ParagraphLayout paragraphs = folia::ParagraphLayout::Standard;
         PrintPageNumbers pageNumbers = PrintPageNumbers::None;
         int firstNumber = 1;
         bool cover = false;

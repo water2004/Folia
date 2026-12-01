@@ -69,7 +69,7 @@ namespace winrt::Folia
         void KeepLocalVersion();
         void CancelOperation();
         void InsertImage();
-        void OpenLink(std::string href);
+        void OpenLink(std::string href, std::function<void(folia::TextPosition)> const& followAnchor = {});
         void CopySelection();
         bool CopyTable(bool selected = false, bool plain = false);
         void CutSelection();

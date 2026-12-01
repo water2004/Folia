@@ -9,7 +9,7 @@ import folia.platform.editor_scroll_state;
 #include "windows/media/mermaid/MermaidRenderer.h"
 #include "windows/media/svg/SvgNormalizer.h"
 #include "editor/rendering/EditorStyleSheet.h"
-#include "editor/rendering/media/EditorMathPreparation.h"
+#include "editor/rendering/layout/EditorLayoutPreparation.h"
 #include "editor/rendering/EditorRenderCache.h"
 #include "editor/rendering/EditorRenderResources.h"
 #include "editor/rendering/EditorCaretAnimation.h"
@@ -68,18 +68,19 @@ namespace winrt::Folia
         ID2D1DeviceContext& PrintDeviceContext() const noexcept { return *resources.d2dContext.Get(); }
         void SetTheme(folia::ThemeProfile const& value);
         bool SetTextLayout(TextLayoutOptions const& value);
+        void SetParagraphLayout(folia::ParagraphLayout value);
         folia::ThemeProfile Theme() const;
         void SetMediaDisplaySettings(MediaDisplaySettings const& value);
         MediaDisplaySettings const& MediaSettings() const noexcept { return mediaSettings; }
-        EditorMathPreparationContext CaptureMathPreparationContext() const;
-        bool MatchesMathPreparationContext(EditorMathPreparationContext const& context) const;
-        static std::unique_ptr<EditorMathPreparation> PrepareMath(
+        EditorLayoutPreparationContext CaptureLayoutPreparationContext() const;
+        bool MatchesLayoutPreparationContext(EditorLayoutPreparationContext const& context) const;
+        static std::unique_ptr<EditorLayoutPreparation> PrepareDocumentLayout(
             detail::EditorRenderFrame const& frame,
-            EditorMathPreparationContext const& context,
+            EditorLayoutPreparationContext const& context,
             std::stop_token stop,
             std::function<void(std::size_t, std::size_t)> progress);
-        void AdoptMathPreparation(std::unique_ptr<EditorMathPreparation> preparation);
-        void SetMathPreparationStopToken(std::stop_token stop);
+        void AdoptLayoutPreparation(std::unique_ptr<EditorLayoutPreparation> preparation);
+        void SetLayoutPreparationStopToken(std::stop_token stop);
         void ResetDocumentCaches();
         folia::platform::MathJaxRenderer TakeMathCache();
         void RestoreMathCache(folia::platform::MathJaxRenderer cache);
@@ -183,6 +184,7 @@ namespace winrt::Folia
         std::shared_ptr<InvalidationState> invalidationState = std::make_shared<InvalidationState>();
         folia::ThemeProfile themeProfile = folia::default_theme_profile();
         TextLayoutOptions textLayout;
+        folia::ParagraphLayout paragraphs = folia::ParagraphLayout::Standard;
         std::uint64_t themeRevision = 1;
         EditorStyleSheet styleSheet = CreateEditorStyleSheet(themeProfile);
         MediaDisplaySettings mediaSettings;
@@ -213,7 +215,7 @@ namespace winrt::Folia
         bool presentPending = false;
         winrt::event_token xamlPresentation{};
         bool printMode = false;
-        std::stop_token mathPreparationStop;
+        std::stop_token layoutPreparationStop;
         std::atomic_bool deferredInvalidate = false;
     };
 }

@@ -62,7 +62,7 @@ namespace winrt::Folia
         EditorSvgPainter svgPainter(resources, renderCache);
         auto svgSupported = svgPainter.Supported();
         auto mathSvgSupported = svgSupported;
-        EditorTextLayoutEngine textLayoutEngine(resources, styleSheet);
+        EditorTextLayoutEngine textLayoutEngine(resources, styleSheet, paragraphs, layoutPreparationStop);
         EditorInlineImageRenderer inlineImages(
             resources,
             renderCache,
@@ -85,7 +85,7 @@ namespace winrt::Folia
             {
                 // PDF export runs off the UI thread and must record complete pages.
                 mathJax.SetVisibleSvgIds(std::span{&fragment.renderId, std::size_t{1}});
-                mathJax.WaitForIdle(mathPreparationStop);
+                mathJax.WaitForIdle(layoutPreparationStop);
                 payload = mathJax.GetSvg(fragment.renderId);
             }
             if (!payload) return true; // Geometry is final; the background read will request a repaint.
@@ -176,7 +176,7 @@ namespace winrt::Folia
             remoteImageGeneration,
             scrollOffset,
             printMode);
-        auto preparation = preparationPass.Prepare(printMode ? mathPreparationStop : std::stop_token{});
+        auto preparation = preparationPass.Prepare(printMode ? layoutPreparationStop : std::stop_token{});
         scrollOffset = preparation.scrollOffset;
         totalDocumentHeight = preparedDocument->totalHeight;
         if (prepareOnly) return;

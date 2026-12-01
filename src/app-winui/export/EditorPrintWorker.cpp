@@ -119,7 +119,7 @@ namespace winrt::Folia
                         renderedSource = request.source;
                         renderedSettings = request.settings;
                     }
-                    renderer->SetMathPreparationStopToken(stop);
+                    renderer->SetLayoutPreparationStopToken(stop);
                     detail::EditorRenderFrame frame{request.source->model, {}, {}, request.source->baseDirectory};
                     frame.readOnlyPresentation = true;
                     if (auto preview = std::get_if<Request::PreviewPage>(&request.action))

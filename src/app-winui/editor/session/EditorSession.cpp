@@ -419,15 +419,21 @@ namespace winrt::Folia
         return core_->characterCount;
     }
 
-    std::optional<EditorDocumentInteraction> EditorSession::InteractionAt(folia::TextPosition position) const
+    std::optional<EditorDocumentInteraction> EditorSession::InteractionAt(folia::TextPosition position, bool rendered) const
     {
-        if (core_->editor.source_editor()) return std::nullopt;
+        if (!rendered && core_->editor.source_editor()) return std::nullopt;
         auto interaction = folia::document_interaction_at(core_->editor.document(), position);
         if (!interaction) return std::nullopt;
         return EditorDocumentInteraction{
             std::move(interaction->link),
             std::move(interaction->tooltip),
         };
+    }
+
+    std::string EditorSession::CopyRenderedSelection(folia::TextSelection selection) const
+    {
+        auto source = folia::document_selected_markdown(core_->editor.document(), selection);
+        return source ? folia::cps_to_utf8(*source) : std::string{};
     }
 
     folia::TextSelection EditorSession::Selection() const
@@ -494,14 +500,19 @@ namespace winrt::Folia
         return core_->renderModel;
     }
 
-    folia::RenderModel EditorSession::BuildPrintRenderModel() const
+    folia::RenderModel EditorSession::BuildPublicationRenderModel(bool rendered) const
     {
-        if (core_->editor.source_editor()) return core_->renderModel;
+        if (!rendered && core_->editor.source_editor()) return core_->renderModel;
         return folia::build_render_model(
             core_->editor.document(),
             core_->editor.outline(),
             core_->editor.symbols(),
             core_->theme);
+    }
+
+    folia::Outline const& EditorSession::RenderedOutline() const
+    {
+        return core_->editor.outline();
     }
 
     std::optional<folia::TextPosition> EditorSession::FootnoteDefinitionTarget(std::string_view label) const

@@ -66,10 +66,11 @@ namespace winrt::Folia
 
     void EditorSidebarController::Refresh()
     {
-        RefreshOutline();
+        if (session_) Refresh(session_->RenderModel().outline);
     }
 
-    void EditorSidebarController::SelectOutline(winrt::Windows::Foundation::IInspectable const& selectedItem)
+    void EditorSidebarController::SelectOutline(winrt::Windows::Foundation::IInspectable const& selectedItem,
+        std::function<void(folia::TextPosition)> const& navigate)
     {
         if (updatingOutline_ || !session_ || !renderer_ || !outline_ || !selectedItem) return;
         std::uint32_t selectedIndex = 0;
@@ -78,6 +79,7 @@ namespace winrt::Folia
         auto const position = outlinePositions_[selectedIndex];
         OutlineUpdate update(updatingOutline_);
         outline_.SelectedIndex(static_cast<int>(selectedIndex));
+        if (navigate) { navigate(position); return; }
         session_->SetSelection(position, position);
         if (textInput_) textInput_->NotifySelectionChanged();
         renderer_->ScrollToPosition(position, EditorScrollAlignment::Start);
@@ -90,10 +92,26 @@ namespace winrt::Folia
     void EditorSidebarController::SyncViewport()
     {
         if (updatingOutline_ || !session_ || !renderer_ || !outline_) return;
-        RefreshOutline();
+        auto const& model = session_->RenderModel();
+        Refresh(model.outline);
         if (outlinePositions_.empty()) return;
-        auto const& order = session_->RenderModel().editable_index;
-        auto position = renderer_->ViewportPosition();
+        auto end = renderer_->MaximumScrollOffset();
+        SelectViewportHeading(model, renderer_->ViewportPosition(), end > 0.f && renderer_->ScrollOffset() >= end);
+    }
+
+    void EditorSidebarController::SyncViewport(folia::RenderModel const& model,
+        std::optional<folia::TextPosition> position, bool atEnd)
+    {
+        if (updatingOutline_ || !outline_) return;
+        Refresh(model.outline);
+        SelectViewportHeading(model, position, atEnd);
+    }
+
+    void EditorSidebarController::SelectViewportHeading(folia::RenderModel const& model,
+        std::optional<folia::TextPosition> position, bool atEnd)
+    {
+        if (outlinePositions_.empty()) return;
+        auto const& order = model.editable_index;
         auto rank = position ? order.find(position->container_id.v) : order.end();
         int index = -1;
         if (rank != order.end())
@@ -108,9 +126,7 @@ namespace winrt::Folia
                 index = static_cast<int>(next - outlinePositions_.begin() - 1);
         }
         // A final short section cannot reach the viewport's top edge.
-        if (!outlinePositions_.empty() && renderer_->MaximumScrollOffset() > 0.0f
-            && renderer_->ScrollOffset() >= renderer_->MaximumScrollOffset())
-            index = static_cast<int>(outlinePositions_.size() - 1);
+        if (atEnd) index = static_cast<int>(outlinePositions_.size() - 1);
         if (outline_.SelectedIndex() == index) return;
         OutlineUpdate update(updatingOutline_);
         outline_.SelectedIndex(index);
@@ -119,12 +135,12 @@ namespace winrt::Folia
                 winrt::Microsoft::UI::Xaml::Controls::ScrollIntoViewAlignment::Default);
     }
 
-    void EditorSidebarController::RefreshOutline()
+    void EditorSidebarController::Refresh(folia::Outline const& outline)
     {
-        if (!session_ || !outline_) return;
-        auto const contentKey = session_->RenderModel().outline.content_key;
+        if (!outline_) return;
+        auto const contentKey = outline.content_key;
         if (outlineContentKey_ == contentKey) return;
-        auto const flatItems = session_->RenderModel().outline.flat_items();
+        auto const flatItems = outline.flat_items();
         std::vector<winrt::Windows::Foundation::IInspectable> labels;
         std::vector<folia::TextPosition> positions;
         std::vector<std::uint8_t> levels;

@@ -19,6 +19,7 @@ namespace winrt::Folia {
         std::uint64_t document;
         WorkspaceViewport viewport;
         std::optional<folia::TextSelection> selection;
+        bool reading = false;
     };
 
     // The document store owns each editing session exactly once. Groups own

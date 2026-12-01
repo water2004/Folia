@@ -4,6 +4,7 @@ import folia.core.render_model;
 import folia.core.theme;
 import folia.core.types;
 import folia.markdown.utf;
+import folia.platform.editor_paragraph_layout;
 
 #include "editor/rendering/layout/EditorContentPreparation.h"
 #include "editor/rendering/layout/EditorTextLayoutEngine.h"
@@ -14,8 +15,9 @@ namespace winrt::Folia
 {
     using folia::platform::editor::CodeSpanRanges;
 
-    EditorTextLayoutEngine::EditorTextLayoutEngine(EditorRenderResources& resources, EditorStyleSheet const& styleSheet)
-        : resources(resources), styleSheet(styleSheet)
+    EditorTextLayoutEngine::EditorTextLayoutEngine(EditorRenderResources& resources, EditorStyleSheet const& styleSheet,
+        folia::ParagraphLayout paragraphs, std::stop_token stop)
+        : resources(resources), styleSheet(styleSheet), paragraphs(paragraphs), stop(stop)
     {
     }
 
@@ -61,7 +63,8 @@ namespace winrt::Folia
             float width = 0.0f;
         };
 
-        std::vector<LogicalIndent> FindLogicalIndents(DisplayInlineText const& display, std::wstring const& text)
+        std::vector<LogicalIndent> FindLogicalLines(DisplayInlineText const& display, std::wstring const& text,
+            bool includeUnindented)
         {
             std::vector<LogicalIndent> result;
             UINT32 lineStart = 0;
@@ -76,41 +79,126 @@ namespace winrt::Folia
                 {
                     ++contentStart;
                 }
-                if (contentStart > lineStart) result.push_back({lineStart, contentStart, lineEnd, 0.0f});
+                if (lineEnd > contentStart && (includeUnindented || contentStart > lineStart))
+                    result.push_back({lineStart, contentStart, lineEnd, 0.0f});
                 if (newline == std::wstring::npos) break;
                 lineStart = static_cast<UINT32>(newline + 1);
             }
             return result;
         }
 
-        void ShiftRangesForInsertion(DisplayInlineText& display, UINT32 position)
+        struct FlowBreak
         {
-            folia::platform::editor::ShiftStyleRangesForInsertion(display, position);
-            for (auto& overlay : display.mathOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.imageOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.mermaidOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.indentOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.blockSpacingOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.taskCheckboxOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
-            for (auto& overlay : display.footnoteOverlays) if (overlay.displayStart >= position) ++overlay.displayStart;
+            UINT32 position;
+            float indent;
+            bool forced = false;
+        };
+
+        using folia::platform::editor::ParagraphSpacing;
+        using folia::platform::editor::ParagraphSpan;
+        using folia::platform::editor::ParagraphSpanKind;
+
+        std::vector<ParagraphSpan> ProtectedParagraphSpans(DisplayInlineText const& display)
+        {
+            std::vector<ParagraphSpan> spans;
+            std::optional<folia::TextSpan> formula;
+            for (auto const& overlay : display.mathOverlays)
+            {
+                if (overlay.displayMath) continue;
+                if (formula == overlay.sourceSpan && overlay.displayStart <= spans.back().end + 1)
+                    spans.back().end = overlay.displayStart + 1;
+                else
+                {
+                    spans.push_back({overlay.displayStart, overlay.displayStart + 1, ParagraphSpanKind::Formula});
+                    formula = overlay.sourceSpan;
+                }
+            }
+            for (auto const& range : CodeSpanRanges(display.ranges))
+                spans.push_back({range.start, range.start + range.length, ParagraphSpanKind::Verbatim});
+            std::ranges::sort(spans, {}, &ParagraphSpan::start);
+            return spans;
         }
 
-        void InsertIndent(DisplayInlineText& display, UINT32 position, float width)
+        // Rebuild the display projection once, leaving all source positions
+        // intact. Forced wraps and hanging indentation have no source text.
+        void ApplyFlowBreaks(DisplayInlineText& display, std::vector<FlowBreak>& breaks,
+            std::vector<ParagraphSpacing>& spacing)
         {
-            const auto textLength = static_cast<UINT32>(folia::utf16_len(display.text));
-            position = (std::min)(position, textLength);
-            EditorDisplayPosition mapping = position < display.displayToSource.size()
-                ? display.displayToSource[position]
-                : display.displayToSource.empty()
-                    ? EditorDisplayPosition{}
-                    : display.displayToSource.back();
-            mapping.affinity = folia::TextAffinity::Downstream;
-            mapping.kind = EditorDisplayPositionKind::BoundaryDecoration;
-            display.text.insert(display.text.begin() + static_cast<std::ptrdiff_t>(folia::utf16_to_char_index(display.text, position)), U'\uFFFC');
-            auto mappingIndex = (std::min)(static_cast<std::size_t>(position), display.displayToSource.size());
-            display.displayToSource.insert(display.displayToSource.begin() + static_cast<std::ptrdiff_t>(mappingIndex), mapping);
-            ShiftRangesForInsertion(display, position);
-            display.indentOverlays.push_back({position, width});
+            if (breaks.empty()) return;
+            std::ranges::sort(breaks, {}, &FlowBreak::position);
+            std::u32string text;
+            text.reserve(display.text.size() + 2 * breaks.size());
+            EditorDisplayMapping mapping;
+            std::vector<DisplayInlineText::IndentOverlay> indents;
+            std::vector<UINT32> added{0};
+            added.reserve(breaks.size() + 1);
+            auto codepoint = display.text.begin();
+            UINT32 oldPosition = 0, textPosition = 0;
+            for (auto const& item : breaks)
+            {
+                mapping.insert(mapping.end(), display.displayToSource.begin() + oldPosition,
+                    display.displayToSource.begin() + item.position);
+                while (textPosition < item.position)
+                {
+                    textPosition += *codepoint > 0xffff ? 2 : 1;
+                    text.push_back(*codepoint++);
+                }
+                auto point = display.displayToSource[item.position];
+                point.kind = EditorDisplayPositionKind::BoundaryDecoration;
+                point.affinity = folia::TextAffinity::Downstream;
+                auto count = added.back();
+                if (item.forced)
+                {
+                    text.push_back(U'\u2028');
+                    mapping.push_back(point);
+                    ++count;
+                }
+                if (item.indent > 0)
+                {
+                    indents.push_back({item.position + count, item.indent});
+                    text.push_back(U'\uFFFC');
+                    mapping.push_back(point);
+                    ++count;
+                }
+                added.push_back(count);
+                oldPosition = item.position;
+            }
+            text.append(codepoint, display.text.end());
+            mapping.insert(mapping.end(), display.displayToSource.begin() + oldPosition, display.displayToSource.end());
+            auto startOffset = [&](UINT32 base) {
+                auto found = std::ranges::upper_bound(breaks, base, {}, &FlowBreak::position);
+                return base + added[static_cast<std::size_t>(found - breaks.begin())];
+            };
+            auto endOffset = [&](UINT32 base) {
+                auto found = std::ranges::lower_bound(breaks, base, {}, &FlowBreak::position);
+                return base + added[static_cast<std::size_t>(found - breaks.begin())];
+            };
+            for (auto& range : display.ranges)
+            {
+                if (range.length) range.length = endOffset(range.start + range.length) - startOffset(range.start);
+                range.start = startOffset(range.start);
+            }
+            auto shift = [&](auto& overlays) {
+                for (auto& overlay : overlays) overlay.displayStart = startOffset(overlay.displayStart);
+            };
+            shift(display.mathOverlays);
+            shift(display.imageOverlays);
+            shift(display.mermaidOverlays);
+            shift(display.indentOverlays);
+            shift(display.blockSpacingOverlays);
+            shift(display.taskCheckboxOverlays);
+            for (auto& overlay : display.footnoteOverlays)
+            {
+                if (overlay.displayLength)
+                    overlay.displayLength = endOffset(overlay.displayStart + overlay.displayLength)
+                        - startOffset(overlay.displayStart);
+                overlay.displayStart = startOffset(overlay.displayStart);
+            }
+            for (auto& space : spacing) space.start = startOffset(space.start);
+            display.indentOverlays.insert(display.indentOverlays.end(), indents.begin(), indents.end());
+            std::ranges::sort(display.indentOverlays, {}, &DisplayInlineText::IndentOverlay::displayStart);
+            display.text = std::move(text);
+            display.displayToSource = std::move(mapping);
         }
 
         DisplayInlineText SliceDisplay(DisplayInlineText const& source, UINT32 start, UINT32 end)
@@ -164,10 +252,9 @@ namespace winrt::Folia
 
         std::optional<std::size_t> LogicalIndentAt(std::vector<LogicalIndent> const& indents, UINT32 position)
         {
-            for (std::size_t index = 0; index < indents.size(); ++index)
-            {
-                if (position >= indents[index].contentStart && position < indents[index].lineEnd) return index;
-            }
+            auto found = std::ranges::upper_bound(indents, position, {}, &LogicalIndent::contentStart);
+            if (found != indents.begin() && (--found)->width > 0 && position < found->lineEnd)
+                return static_cast<std::size_t>(found - indents.begin());
             return std::nullopt;
         }
 
@@ -290,89 +377,116 @@ namespace winrt::Folia
         DisplayInlineText& display,
         IDWriteTextFormat* format,
         float width,
-        std::function<void(IDWriteTextLayout*, DisplayInlineText const&)> const& configure) const
+        std::function<void(IDWriteTextLayout*, DisplayInlineText const&)> const& configure,
+        bool prose, bool justify) const
     {
-        auto build = [&](DisplayInlineText const& value, float availableWidth)
+        auto build = [&](DisplayInlineText const& value, float availableWidth,
+                         std::span<const ParagraphSpacing> spacing = {})
         {
             auto layout = Create(ToWide(value.text), format, availableWidth);
+            if (!layout) return layout;
             ApplyStyles(layout.Get(), value.ranges);
             ApplyMathInlineObjects(layout.Get(), value.mathOverlays);
             ApplyBlockSpacingInlineObjects(layout.Get(), value);
             ApplyIndentInlineObjects(layout.Get(), value.indentOverlays);
             ApplyTaskCheckboxInlineObjects(layout.Get(), value.taskCheckboxOverlays);
+            if (!spacing.empty())
+            {
+                ::Microsoft::WRL::ComPtr<IDWriteTextLayout1> extended;
+                winrt::check_hresult(layout.As(&extended));
+                for (auto space : spacing)
+                {
+                    FLOAT leading = 0, trailing = 0, minimum = 0;
+                    winrt::check_hresult(extended->GetCharacterSpacing(space.start, &leading, &trailing, &minimum, nullptr));
+                    winrt::check_hresult(extended->SetCharacterSpacing(
+                        leading + space.leading, trailing + space.trailing, minimum, {space.start, space.length}));
+                }
+            }
             if (configure) configure(layout.Get(), value);
             return layout;
         };
 
-        if (!display.displayToSource.contains_kind(EditorDisplayPositionKind::BoundaryDecoration))
-            return build(display, width);
-        const auto baseText = ToWide(display.text);
-        auto indents = FindLogicalIndents(display, baseText);
-        if (indents.empty()) return build(display, width);
+        auto optimal = prose && paragraphs == folia::ParagraphLayout::Optimal;
+        auto initial = build(display, width);
+        if (!initial || (!optimal && !display.displayToSource.contains_kind(EditorDisplayPositionKind::BoundaryDecoration)))
+            return initial;
+        UINT32 lineCount = 0;
+        initial->GetLineMetrics(nullptr, 0, &lineCount);
+        if (!optimal && lineCount <= 1) return initial;
 
-        const auto base = display;
-        auto initial = build(base, width);
-        if (!initial) return initial;
-        for (auto& indent : indents)
+        auto nativeText = ToWide(display.text);
+        auto lines = FindLogicalLines(display, nativeText, optimal);
+        if (lines.empty()) return initial;
+        for (auto& line : lines)
         {
-            FLOAT x = 0.0f;
-            FLOAT y = 0.0f;
-            DWRITE_HIT_TEST_METRICS metrics{};
-            if (SUCCEEDED(initial->HitTestTextPosition(indent.contentStart, FALSE, &x, &y, &metrics))) indent.width = x;
+            if (line.contentStart == line.lineStart) continue;
+            FLOAT x = 0, y = 0;
+            DWRITE_HIT_TEST_METRICS hit{};
+            if (SUCCEEDED(initial->HitTestTextPosition(line.contentStart, FALSE, &x, &y, &hit)))
+                line.width = (std::max)(0.f, x);
         }
-        std::erase_if(indents, [](auto const& value) { return value.width <= 0.0f; });
-        if (indents.empty()) return initial;
-
-        UINT32 initialLineCount = 0;
-        if (initial->GetLineMetrics(nullptr, 0, &initialLineCount) != E_NOT_SUFFICIENT_BUFFER || initialLineCount == 0) return initial;
-        std::vector<DWRITE_LINE_METRICS> initialMetrics(initialLineCount);
-        if (FAILED(initial->GetLineMetrics(initialMetrics.data(), initialLineCount, &initialLineCount))) return initial;
-        std::unordered_set<std::size_t> wrappedIndents;
-        UINT32 initialLineStart = 0;
-        for (UINT32 line = 0; line < initialLineCount; ++line)
+        std::vector<FlowBreak> breaks;
+        std::vector<ParagraphSpacing> spacing;
+        std::vector<bool> planned(lines.size(), false);
+        if (optimal)
         {
-            if (initialLineStart > 0 && initialLineStart < baseText.size() && baseText[initialLineStart - 1] != L'\n')
+            folia::platform::editor::ParagraphMeasurer measure(*initial.Get(), nativeText);
+            auto spans = ProtectedParagraphSpans(display);
+            for (std::size_t index = 0; index < lines.size(); ++index)
             {
-                if (auto indentIndex = LogicalIndentAt(indents, initialLineStart)) wrappedIndents.insert(*indentIndex);
+                if (stop.stop_requested()) throw winrt::hresult_canceled();
+                auto const& line = lines[index];
+                auto code = std::ranges::any_of(display.ranges, [&](auto const& range) {
+                    return range.style.code == folia::CodeStyle::Block && range.start < line.lineEnd
+                        && range.start + range.length > line.contentStart;
+                });
+                if (code) continue;
+                auto plan = measure.Plan(line.contentStart, line.lineEnd, width - line.width, justify, spans, stop);
+                if (!plan) continue;
+                planned[index] = true;
+                for (auto end : plan->breaks) breaks.push_back({end, line.width, true});
+                spacing.insert(spacing.end(), plan->spacing.begin(), plan->spacing.end());
             }
-            initialLineStart += initialMetrics[line].length;
         }
 
-        std::vector<std::pair<UINT32, float>> breaks;
-        for (auto indentIndex : wrappedIndents)
+        // Lines that need native wrapping still share the hanging-indent path.
+        std::vector<DWRITE_LINE_METRICS> metrics(lineCount);
+        if (FAILED(initial->GetLineMetrics(metrics.data(), lineCount, &lineCount))) return initial;
+        UINT32 lineStart = 0;
+        bool configuredSlice = false;
+        for (auto const& metric : std::span(metrics).first(lineCount))
         {
-            auto const& indent = indents[indentIndex];
-            auto content = SliceDisplay(base, indent.contentStart, indent.lineEnd);
-            auto contentLayout = build(content, (std::max)(1.0f, width - indent.width));
-            if (!contentLayout) continue;
-            UINT32 lineCount = 0;
-            if (contentLayout->GetLineMetrics(nullptr, 0, &lineCount) != E_NOT_SUFFICIENT_BUFFER || lineCount <= 1) continue;
-            std::vector<DWRITE_LINE_METRICS> metrics(lineCount);
-            if (FAILED(contentLayout->GetLineMetrics(metrics.data(), lineCount, &lineCount))) continue;
-            UINT32 lineStart = 0;
-            for (UINT32 line = 0; line < lineCount; ++line)
+            if (lineStart && lineStart < nativeText.size() && nativeText[lineStart - 1] != L'\n')
             {
-                if (lineStart > 0 && indent.contentStart + lineStart < indent.lineEnd) {
-                    breaks.push_back({indent.contentStart + lineStart, indent.width});
+                auto index = LogicalIndentAt(lines, lineStart);
+                if (index && !planned[*index])
+                {
+                    planned[*index] = true;
+                    auto const& indent = lines[*index];
+                    auto content = SliceDisplay(display, indent.contentStart, indent.lineEnd);
+                    auto layout = build(content, (std::max)(1.f, width - indent.width));
+                    configuredSlice = true;
+                    UINT32 count = 0;
+                    if (layout) layout->GetLineMetrics(nullptr, 0, &count);
+                    std::vector<DWRITE_LINE_METRICS> wrapped(count);
+                    if (count > 1 && SUCCEEDED(layout->GetLineMetrics(wrapped.data(), count, &count)))
+                    {
+                        auto offset = indent.contentStart;
+                        for (auto const& row : std::span(wrapped).first(count))
+                        {
+                            if (offset != indent.contentStart && offset < indent.lineEnd)
+                                breaks.push_back({offset, indent.width});
+                            offset += row.length;
+                        }
+                    }
                 }
-                lineStart += metrics[line].length;
             }
+            lineStart += metric.length;
         }
-        if (breaks.empty()) return build(display, width);
-        std::ranges::sort(breaks, {}, &std::pair<UINT32, float>::first);
-        breaks.erase(std::unique(breaks.begin(), breaks.end(), [](auto const& left, auto const& right) {
-            return left.first == right.first;
-        }), breaks.end());
-        UINT32 inserted = 0;
-        for (auto const& [basePosition, indentWidth] : breaks)
-        {
-            InsertIndent(display, basePosition + inserted, indentWidth);
-            ++inserted;
-        }
-        std::ranges::sort(display.indentOverlays, {}, &DisplayInlineText::IndentOverlay::displayStart);
-        return build(display, width);
+        if (breaks.empty() && spacing.empty() && !configuredSlice) return initial;
+        ApplyFlowBreaks(display, breaks, spacing);
+        return build(display, width, spacing);
     }
-
     IDWriteTextFormat* EditorTextLayoutEngine::FormatFor(bool code, std::vector<InlineStyleRange> const& ranges) const
     {
         return FormatFor(FormatKindFor(code, ranges));

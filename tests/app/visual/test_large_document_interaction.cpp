@@ -63,8 +63,8 @@ void CheckLongParagraph(std::size_t bytes) {
         EditorSurfaceRenderer renderer;
         renderer.Initialize(panel);
         renderer.Resize(panel, 1280, 800);
-        auto context = renderer.CaptureMathPreparationContext();
-        renderer.AdoptMathPreparation(EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {}));
+        auto context = renderer.CaptureLayoutPreparationContext();
+        renderer.AdoptLayoutPreparation(EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {}));
         auto measure = [&](char const* name, auto action) {
             auto start = std::chrono::steady_clock::now();
             action();
@@ -122,10 +122,10 @@ suite large_document_interaction_tests = [] {
         EditorSurfaceRenderer renderer;
         renderer.Initialize(panel);
         renderer.Resize(panel, 980, 600);
-        auto context = renderer.CaptureMathPreparationContext();
-        auto preparation = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+        auto context = renderer.CaptureLayoutPreparationContext();
+        auto preparation = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
         renderer.Resize(panel, 920, 600);
-        renderer.AdoptMathPreparation(std::move(preparation));
+        renderer.AdoptLayoutPreparation(std::move(preparation));
         renderer.Render(session.RenderFrame());
         EditorRendererTestAccess::CompleteMathWork(renderer);
         renderer.Render(session.RenderFrame());

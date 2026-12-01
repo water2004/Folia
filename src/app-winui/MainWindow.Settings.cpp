@@ -15,13 +15,18 @@ namespace winrt::Folia::implementation
         SaveButton().Visibility(value);
         SaveAsButton().Visibility(value);
         ExportPdfButton().Visibility(value);
-        BoldButton().Visibility(value);
-        ItalicButton().Visibility(value);
-        StrikeButton().Visibility(value);
-        InlineCodeButton().Visibility(value);
-        BlocksButton().Visibility(value);
-        InsertButton().Visibility(value);
-        FormatDocumentButton().Visibility(value);
+        auto editable = visible && !IsReadingActive() ? Microsoft::UI::Xaml::Visibility::Visible
+            : Microsoft::UI::Xaml::Visibility::Collapsed;
+        BoldButton().Visibility(editable);
+        ItalicButton().Visibility(editable);
+        StrikeButton().Visibility(editable);
+        InlineCodeButton().Visibility(editable);
+        BlocksButton().Visibility(editable);
+        InsertButton().Visibility(editable);
+        FormatDocumentButton().Visibility(editable);
+        UndoButton().Visibility(editable);
+        RedoButton().Visibility(editable);
+        ReplaceButton().Visibility(editable);
     }
 
     std::optional<winrt::hstring> MainWindow::ApplySettings(winrt::Folia::AppSettings const& proposed)
@@ -66,6 +71,9 @@ namespace winrt::Folia::implementation
             [weak = get_weak()](TextLayoutOptions const& value) {
                 if (auto window = weak.get(); window && !window->windowClosed)
                     window->ChangeTextLayout(TextLayoutTarget::Reading, value);
+            }, [weak = get_weak()](bool adjusting) {
+                if (auto window = weak.get(); window && !window->windowClosed)
+                    window->SetReadingAdjustment(ReadingAdjustment::Typography, adjusting);
             });
         panel->SetTheme(themeProfile);
         auto flyout = button.Flyout();
@@ -102,6 +110,7 @@ namespace winrt::Folia::implementation
         auto const& profiles = appSettings.textLayouts;
         if (editorRenderer.SetTextLayout(profiles.reading)) animationController.RequestFrame();
         if (otherEditorRenderer && otherEditorRenderer->SetTextLayout(profiles.reading)) QueueOtherGroupRender();
+        UpdateReadingViews();
         for (auto const& [_, chat] : agentChatViews) chat->SetTextLayout(profiles.chat);
     }
 
@@ -117,6 +126,7 @@ namespace winrt::Folia::implementation
     {
         editorRenderer.SetMediaDisplaySettings(appSettings.media);
         if (otherEditorRenderer) otherEditorRenderer->SetMediaDisplaySettings(appSettings.media);
+        UpdateReadingViews();
         UpdateAgentChatMedia();
         QueueOtherGroupRender();
         if (!SettingsActive()) RenderEditorSurface();

@@ -116,6 +116,7 @@ namespace winrt::Folia
         printLayout = std::make_shared<PrintLayout>(std::move(settings));
         auto const& layout = *printLayout;
         SetTextLayout(layout.settings.text);
+        SetParagraphLayout(layout.settings.paragraphs);
         styleSheet.horizontalPadding = 0;
         styleSheet.verticalPadding = 0;
         styleSheet.canvasColor = D2D1::ColorF(D2D1::ColorF::White);
@@ -144,7 +145,7 @@ namespace winrt::Folia
 
     bool EditorSurfaceRenderer::PreparePrintPage(detail::EditorRenderFrame const& frame, std::size_t index)
     {
-        if (mathPreparationStop.stop_requested()) throw hresult_canceled();
+        if (layoutPreparationStop.stop_requested()) throw hresult_canceled();
         auto& layout = *printLayout;
         if (index < PreparedPrintPages() || layout.complete) return true;
 
@@ -192,7 +193,7 @@ namespace winrt::Folia
             ready = false;
         }
         if (end < geometry.Size()) synchronize(end);
-        if (waitingForMath) mathJax.WaitForIdle(mathPreparationStop);
+        if (waitingForMath) mathJax.WaitForIdle(layoutPreparationStop);
         if (!ready) return false;
 
         auto remaining = std::span<folia::PrintBlockExtent const>{layout.extents}.subspan(layout.nextBlock);
@@ -241,7 +242,7 @@ namespace winrt::Folia
     folia::platform::PrintPage EditorSurfaceRenderer::RecordPrintPage(
         detail::EditorRenderFrame const& frame, std::size_t index)
     {
-        if (mathPreparationStop.stop_requested()) throw hresult_canceled();
+        if (layoutPreparationStop.stop_requested()) throw hresult_canceled();
         auto const& layout = *printLayout;
         auto const& settings = layout.settings;
         auto const margin = layout.margin;

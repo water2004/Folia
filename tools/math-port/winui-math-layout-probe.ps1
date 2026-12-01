@@ -108,7 +108,7 @@ for ($index = 0; $index + 1 -lt $compileRecords.Count; $index++) {
     }
 }
 if (-not $baselineCommand) {
-    throw 'Could not find the current EditorSurfaceRenderer.Math.cpp compile command.'
+    throw 'Could not find the current EditorSurfaceRenderer.Preparation.cpp compile command.'
 }
 $vsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 Require-File $vsWhere 'Visual Studio locator'

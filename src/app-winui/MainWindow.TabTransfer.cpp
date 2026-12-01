@@ -331,9 +331,14 @@ namespace winrt::Folia::implementation {
                     StartNativeTabDrag(args);
                 } else tabGrabOffset.reset();
             }),
-            WindowEvent([this](auto const&, auto const&) { ExitTabMove(); }),
+            WindowEvent([this](auto const&, auto const&) {
+                SetReadingAdjustment(ReadingAdjustment::Window, false);
+                ExitTabMove();
+            }),
             WindowEvent([this](auto const& pointer, auto const& args) {
                 EnterTabMove(pointer);
+                if (args.MoveSizeOperation() != Microsoft::UI::Input::MoveSizeOperation::Move)
+                    SetReadingAdjustment(ReadingAdjustment::Window, true);
                 // DWM already moves the retained surface with the window.
                 // Idle caret and selection animations need no editor redraw here.
                 if (args.MoveSizeOperation() == Microsoft::UI::Input::MoveSizeOperation::Move && !tabGrabOffset)

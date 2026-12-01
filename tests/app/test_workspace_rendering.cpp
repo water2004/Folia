@@ -478,8 +478,8 @@ namespace {
             EditorSurfaceRenderer renderer;
             renderer.Initialize(panel);
             renderer.Resize(panel, 900, 600);
-            const auto context = renderer.CaptureMathPreparationContext();
-            renderer.AdoptMathPreparation(EditorSurfaceRenderer::PrepareMath(first.RenderFrame(), context, {}, {}));
+            const auto context = renderer.CaptureLayoutPreparationContext();
+            renderer.AdoptLayoutPreparation(EditorSurfaceRenderer::PrepareDocumentLayout(first.RenderFrame(), context, {}, {}));
             renderer.Render(first.RenderFrame());
             auto firstCache = renderer.TakeMathCache();
             firstCache.WaitForIdle();
@@ -488,7 +488,7 @@ namespace {
             expect(original.residentSvgBytes == 0_u);
             expect(original.queuedReads == 0_u);
             expect(original.previewSvgBytes == 0_u);
-            renderer.AdoptMathPreparation(EditorSurfaceRenderer::PrepareMath(second.RenderFrame(), context, {}, {}));
+            renderer.AdoptLayoutPreparation(EditorSurfaceRenderer::PrepareDocumentLayout(second.RenderFrame(), context, {}, {}));
             renderer.Render(second.RenderFrame());
             auto secondCache = renderer.TakeMathCache();
             secondCache.WaitForIdle();

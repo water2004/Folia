@@ -31,7 +31,7 @@ namespace winrt::Folia::implementation {
         else if (action == "file.export_pdf") OpenPrintTab();
         else if (action == "search.find") ShowFindBar(false);
         else if (action == "search.replace") ShowFindBar(true);
-        else if (action == "insert.image") documentController().InsertImage();
+        else if (action == "insert.image" && !IsReadingActive()) documentController().InsertImage();
         else if (action == "view.source_mode") ToggleSourceMode();
         return true;
     }

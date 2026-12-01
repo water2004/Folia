@@ -111,6 +111,7 @@ namespace winrt::Folia::implementation {
             if (document->editor && !document->editor->loaded) LoadWorkspaceDocument(document);
             return;
         }
+        auto focusChangedGroup = editorGroups.GroupOf(view) != editorGroups.ActiveGroup();
         auto frameUpdate = editorRenderer.UpdateWithXaml();
         // CoreText leaves the old session before the active owner changes.
         // A final IME commit can therefore still pin the old preview.
@@ -182,10 +183,11 @@ namespace winrt::Folia::implementation {
         if (editorGroups.IsSplit()) ReadingMotionFrame().UpdateLayout();
         RenderEditorSurface();
         RestoreEditorView(*entry);
+        if (focusChangedGroup && editorGroups.IsSplit()) RenderOtherGroup();
         if (FindReplaceBar().Visibility() == Visibility::Visible) RefreshSearch(false);
         UpdateLoadingState();
         if (!editor->loaded) LoadWorkspaceDocument(document);
-        if (leavingSettings) EditorSurface().Focus(FocusState::Programmatic);
+        if (leavingSettings || IsReadingActive()) FocusDocumentPresentation();
     }
 
     void MainWindow::NewDocument() {
@@ -291,10 +293,16 @@ namespace winrt::Folia::implementation {
         if (!doc->editor || !doc->editor->loaded || !doc->editor->pendingLocation) return;
         auto location = *std::exchange(doc->editor->pendingLocation, std::nullopt);
         if (location.kind == EditorSourceLocation::Kind::Document) return;
-        doc->editor->session.JumpToSourceLocation(location);
-        RenderEditorSurface();
-        if (editorRenderer.ScrollToPosition(doc->editor->session.Selection().active, EditorScrollAlignment::Start)) RenderEditorSurface();
-        EditorSurface().Focus(Microsoft::UI::Xaml::FocusState::Programmatic);
+        auto& session = doc->editor->session;
+        if (IsReadingActive()) {
+            if (auto position = session.RenderedPositionAt(location))
+                ScrollDocumentPresentation(*position, EditorScrollAlignment::Start);
+        } else {
+            session.JumpToSourceLocation(location);
+            RenderEditorSurface();
+            ScrollDocumentPresentation(session.Selection().active, EditorScrollAlignment::Start);
+        }
+        FocusDocumentPresentation();
     }
 
     void MainWindow::UpdateLoadingState() {
@@ -309,9 +317,11 @@ namespace winrt::Folia::implementation {
         DocumentLoadingOverlay().Visibility(loading ? Visibility::Visible : Visibility::Collapsed);
         SaveButton().IsEnabled(editor && !loading);
         SaveAsButton().IsEnabled(editor && !loading);
-        SourceModeButton().IsEnabled(editor && !loading);
+        SourceModeButton().IsEnabled(editor && !loading && !IsReadingActive());
         EncodingButton().IsEnabled(editor && !loading && editor->session.HasFile());
         SplitEditorButton().IsEnabled(movable && !loading && !SettingsActive());
+        UpdateReadingViews();
+        if (editor) EditorPane().Visibility(ActiveReadingView() ? Visibility::Collapsed : Visibility::Visible);
         QueueOtherGroupRender();
     }
 }

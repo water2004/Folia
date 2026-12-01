@@ -36,6 +36,7 @@ namespace winrt::Folia {
         const std::string referenceKey;
         std::string chatId, chatTitle;
         std::uint64_t printSource = 0;
+        bool printRendered = false;
         std::wstring printTitle;
         std::chrono::steady_clock::time_point lastActivated = std::chrono::steady_clock::now();
         bool kept = false;

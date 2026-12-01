@@ -95,7 +95,8 @@ namespace winrt::Folia::implementation
                     auto window = weak.get();
                     if (!window || window->windowClosed || ::GetActiveWindow() != window->WindowHandle()) return;
                     window->ClaimDocumentPresentation();
-                    auto editing = window->EditorSurface().FocusState() != Microsoft::UI::Xaml::FocusState::Unfocused && !window->SettingsActive();
+                    auto editing = window->EditorSurface().FocusState() != Microsoft::UI::Xaml::FocusState::Unfocused
+                        && !window->SettingsActive() && !window->IsReadingActive();
                     window->animationController.Focus(editing);
                     if (editing) window->textInputController.FocusEnter();
                     else window->textInputController.FocusLeave();
@@ -122,6 +123,7 @@ namespace winrt::Folia::implementation
         Closed(WindowEvent([this](auto const&, auto const&)
         {
             windowClosed = true;
+            readingViews.clear();
             documentTools.Stop();
             otherDocumentTools.Stop();
             ReleaseOtherGroupRenderer();
@@ -356,7 +358,11 @@ namespace winrt::Folia::implementation
         auto navigateOutline = [this](auto const& item) {
             if (!item) return;
             if (SettingsActive()) ReturnToDocumentTab();
-            sidebarController.SelectOutline(item);
+            if (IsReadingActive())
+                sidebarController.SelectOutline(item, [this](auto position) {
+                    ScrollDocumentPresentation(position, EditorScrollAlignment::Start);
+                });
+            else sidebarController.SelectOutline(item);
         };
         OutlineList().ItemClick(WindowEvent([navigateOutline](auto const&, Microsoft::UI::Xaml::Controls::ItemClickEventArgs const& args)
         {

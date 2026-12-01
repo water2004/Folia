@@ -70,7 +70,7 @@ namespace winrt::Folia
         Button save_, cancel_, refreshButton_, optionsButton_, retry_;
         TextBlock documentName_, status_, pageCount_;
         TextBox pageNumber_, title_, subtitle_, author_;
-        ComboBox zoom_, arrangement_, paper_, orientation_, numbering_;
+        ComboBox zoom_, arrangement_, paper_, orientation_, paragraphs_, numbering_;
         NumberBox margin_, font_, lineSpacing_, startNumber_;
         Microsoft::UI::Xaml::Controls::ToggleSwitch cover_;
         Microsoft::UI::Xaml::Controls::StackPanel coverFields_;

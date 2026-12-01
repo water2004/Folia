@@ -83,7 +83,7 @@
   <data name="StatusParsingInline" xml:space="preserve"><value>Parsing inline syntax in {0}…</value></data>
   <data name="StatusIndexingDocument" xml:space="preserve"><value>Preparing document data for {0}…</value></data>
   <data name="StatusBuildingRenderModel" xml:space="preserve"><value>Preparing document display for {0}…</value></data>
-  <data name="StatusPreparingMath" xml:space="preserve"><value>Preparing math and layout for {0}…</value></data>
+  <data name="StatusPreparingLayout" xml:space="preserve"><value>Preparing math and layout for {0}…</value></data>
   <data name="StatusOpenedFile" xml:space="preserve"><value>Opened {0}</value></data>
   <data name="StatusReloadedFile" xml:space="preserve"><value>Reloaded {0}</value></data>
   <data name="StatusReloadFailed" xml:space="preserve"><value>Reload failed: {0}</value></data>
@@ -675,6 +675,14 @@
   <data name="PrintMargin" xml:space="preserve"><value>Margins (mm)</value></data>
   <data name="PrintFont" xml:space="preserve"><value>Font size (%)</value></data>
   <data name="PrintLineSpacing" xml:space="preserve"><value>Line spacing (%)</value></data>
+  <data name="PrintParagraphLayout" xml:space="preserve"><value>Paragraph layout</value></data>
+  <data name="PrintParagraphStandard" xml:space="preserve"><value>Standard</value></data>
+  <data name="PrintParagraphOptimal" xml:space="preserve"><value>Knuth–Plass</value></data>
+  <data name="ReadingMode" xml:space="preserve"><value>Reading mode</value></data>
+  <data name="ReadingLeave" xml:space="preserve"><value>Exit reading mode</value></data>
+  <data name="ReadingReflowing" xml:space="preserve"><value>Typesetting…</value></data>
+  <data name="ReadingReflowFailed" xml:space="preserve"><value>Couldn’t typeset this document</value></data>
+  <data name="ReadingRetry" xml:space="preserve"><value>Retry typesetting</value></data>
   <data name="PrintPageNumbers" xml:space="preserve"><value>Page numbers</value></data>
   <data name="PrintNumberPosition" xml:space="preserve"><value>Position in footer</value></data>
   <data name="PrintNoNumbers" xml:space="preserve"><value>None</value></data>

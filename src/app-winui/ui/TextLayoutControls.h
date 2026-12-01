@@ -10,8 +10,10 @@ namespace winrt::Folia::ui
     {
     public:
         using Change = std::function<void(TextLayoutOptions const&)>;
+        using Adjustment = std::function<void(bool)>;
 
-        TextLayoutControls(hstring const& heading, TextLayoutOptions const&, Change changed, bool compact);
+        TextLayoutControls(hstring const& heading, TextLayoutOptions const&, Change changed, bool compact,
+            Adjustment adjustment = {});
         Microsoft::UI::Xaml::Controls::StackPanel Element() const { return panel_; }
         void SetOptions(TextLayoutOptions const&);
         void SetTheme(folia::ThemeProfile const&);
@@ -38,5 +40,5 @@ namespace winrt::Folia::ui
     // The owner keeps these controls alive for as long as the button can open its flyout.
     std::unique_ptr<TextLayoutControls> AttachTextLayoutFlyout(
         Microsoft::UI::Xaml::Controls::Button const&,
-        TextLayoutOptions const&, TextLayoutControls::Change);
+        TextLayoutOptions const&, TextLayoutControls::Change, TextLayoutControls::Adjustment adjustment = {});
 }

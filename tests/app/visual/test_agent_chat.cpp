@@ -75,9 +75,9 @@ namespace winrt::Folia::implementation {
         static void ResetLayouts(MainWindow* shell, TextLayoutProfiles const& layouts) {
             App::Current()->ChangeTextLayouts(*shell, layouts);
         }
-        static auto ReadingLayout(MainWindow* shell) { return shell->editorRenderer.CaptureMathPreparationContext().textLayout; }
+        static auto ReadingLayout(MainWindow* shell) { return shell->editorRenderer.CaptureLayoutPreparationContext().textLayout; }
         static auto SplitReadingLayout(MainWindow* shell) {
-            return shell->otherEditorRenderer ? shell->otherEditorRenderer->CaptureMathPreparationContext().textLayout : TextLayoutOptions{};
+            return shell->otherEditorRenderer ? shell->otherEditorRenderer->CaptureLayoutPreparationContext().textLayout : TextLayoutOptions{};
         }
     };
 }

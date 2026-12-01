@@ -266,9 +266,10 @@
     <ClInclude Include="export\EditorPrintSettings.h" />
     <ClInclude Include="export\EditorPrintWorker.h" />
     <ClInclude Include="export\PrintView.h" />
+    <ClInclude Include="editor\reading\ReadingView.h" />
     <ClInclude Include="workspace\EditorSidebarController.h" />
     <ClInclude Include="editor\rendering\EditorSurfaceRenderer.h" />
-      <ClInclude Include="editor\rendering\media\EditorMathPreparation.h" />
+      <ClInclude Include="editor\rendering\layout\EditorLayoutPreparation.h" />
       <ClInclude Include="editor\rendering\EditorContentGeometry.h" />
       <ClInclude Include="..\platform\windows\media\math\NativeMathSession.h" />
       <ClInclude Include="..\platform\windows\media\math\MathSvgStore.h" />
@@ -821,6 +822,9 @@
     <ClCompile Include="workspace\FolderExplorerController.cpp" />
     <ClCompile Include="MainWindow.Agent.cpp" />
     <ClCompile Include="MainWindow.Print.cpp" />
+    <ClCompile Include="MainWindow.Reading.cpp" />
+    <ClCompile Include="editor\reading\ReadingView.cpp" />
+    <ClCompile Include="editor\reading\ReadingView.Input.cpp" />
     <ClCompile Include="agent\ChatStore.cpp" />
     <ClCompile Include="agent\ChatJournal.cpp" />
     <ClCompile Include="agent\ChatModelTransport.cpp" />
@@ -893,7 +897,7 @@
     <ClCompile Include="..\platform\windows\media\math\MathSvgStore.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Math.cpp" />
+    <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Preparation.cpp" />
     <ClCompile Include="..\platform\windows\media\math\MathJaxSvgParser.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

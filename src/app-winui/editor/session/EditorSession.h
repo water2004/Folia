@@ -5,6 +5,7 @@
 import folia.encoding;
 
 import folia.core.editor;
+import folia.markdown.outline;
 import folia.markdown.parser;
 import folia.core.command;
 import folia.core.render_model;
@@ -130,6 +131,7 @@ namespace winrt::Folia
         bool EncodingWasExplicit() const;
         EditorReloadViewState CaptureReloadViewState() const;
         void JumpToSourceLocation(EditorSourceLocation);
+        std::optional<folia::TextPosition> RenderedPositionAt(EditorSourceLocation) const;
         void RestoreReloadViewState(EditorReloadViewState const& state);
         winrt::hstring DisplayName() const;
         winrt::hstring Path() const;
@@ -147,21 +149,24 @@ namespace winrt::Folia
         std::optional<folia::completion::Context> CaptureCompletionContext(folia::completion::Budget budget = {}) const;
         folia::completion::Edit ClipCompletionEdit(folia::completion::Edit) const;
         std::optional<std::u32string> CompletionSearchSource(std::size_t characterLimit) const;
-        std::optional<EditorDocumentInteraction> InteractionAt(folia::TextPosition position) const;
+        std::optional<EditorDocumentInteraction> InteractionAt(folia::TextPosition position, bool rendered = false) const;
+        std::string CopyRenderedSelection(folia::TextSelection selection) const;
         folia::TextSelection Selection() const;
         folia::InlineStyle ActiveInlineStyle() const;
         folia::platform::editor::EditorShortcutScope ShortcutScope() const;
         std::optional<EditorLatexCompletionSource> LatexCompletionSourceAtCaret() const;
         folia::RenderModel const& RenderModel() const;
-        folia::RenderModel BuildPrintRenderModel() const;
+        folia::RenderModel BuildPublicationRenderModel(bool rendered = false) const;
+        folia::Outline const& RenderedOutline() const;
         std::optional<folia::TextPosition> FootnoteDefinitionTarget(std::string_view label) const;
         std::optional<folia::TextPosition> FirstFootnoteReferenceTarget(std::string_view label) const;
         std::string FootnotePreview(std::string_view label) const;
         std::wstring const& BaseDirectory() const;
         EditorSearchSummary Search(
             std::u32string_view query,
-            folia::SearchOptions options = {});
+            folia::SearchOptions options = {}, bool rendered = false);
         bool ActivateSearchMatch(std::size_t index);
+        std::optional<folia::TextPosition> HighlightSearchMatch(std::size_t index);
         bool ReplaceSearchMatch(
             std::size_t index,
             std::u32string_view query,

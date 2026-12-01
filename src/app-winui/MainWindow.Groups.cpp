@@ -1,6 +1,7 @@
 #include "pch.h"
 import std;
 #include "MainWindow.xaml.h"
+#include "editor/reading/ReadingView.h"
 #include "localization/Localization.h"
 #include "workspace/WorkspaceIcons.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
@@ -66,6 +67,7 @@ namespace winrt::Folia::implementation {
 
     void MainWindow::RegisterEditorGroups() {
         RegisterPrintTabs();
+        RegisterReadingMode();
         IconButton(SplitEditorButton(), WorkspaceIcon::SplitEditor, L"SplitEditor");
         IconButton(OtherDocumentMenu(), WorkspaceIcon::More, L"FileMenu");
         IconButton(OtherSourceMode(), WorkspaceIcon::Source, L"SourceMode");
@@ -74,6 +76,12 @@ namespace winrt::Folia::implementation {
         if (auto splitter = EditorGroupSplitter().try_as<IUIElementProtected>())
             splitter.ProtectedCursor(Microsoft::UI::Input::InputSystemCursor::Create(Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
         SplitEditorButton().Click(WindowEvent([this](auto const&, auto const&) { SplitEditor(); }));
+        EditorGroupSplitter().DragStarted(WindowEvent([this](auto const&, auto const&) {
+            SetReadingAdjustment(ReadingAdjustment::Split, true);
+        }));
+        EditorGroupSplitter().DragCompleted(WindowEvent([this](auto const&, auto const&) {
+            SetReadingAdjustment(ReadingAdjustment::Split, false);
+        }));
         EditorGroupSplitter().DragDelta(WindowEvent([this](auto const&, Primitives::DragDeltaEventArgs const& args) {
             ResizeEditorGroups(args.HorizontalChange());
         }));
@@ -112,6 +120,7 @@ namespace winrt::Folia::implementation {
             if (!SettingsActive()) FocusOtherGroup();
         }));
         OtherDocumentViewport().PointerPressed(WindowEvent([this](auto const&, Input::PointerRoutedEventArgs const& args) {
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
             auto properties = args.GetCurrentPoint(OtherDocumentViewport()).Properties();
             for (auto node = args.OriginalSource().try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
                 if (node == OtherEditorScrollBar()) return;
@@ -119,12 +128,15 @@ namespace winrt::Folia::implementation {
             HandleEditorPointerPressed(args);
         }));
         OtherDocumentViewport().ContextRequested(WindowEvent([this](auto const&, Input::ContextRequestedEventArgs const& args) {
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
             if (FocusOtherGroup()) ShowEditorContextMenu(args);
         }));
         OtherDocumentViewport().GotFocus(WindowEvent([this](auto const& sender, auto const&) {
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
             if (sender.template as<UIElement>().FocusState() == FocusState::Keyboard) FocusOtherGroup();
         }));
         OtherDocumentViewport().PointerWheelChanged(WindowEvent([this](auto const&, Input::PointerRoutedEventArgs const& args) {
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
             auto group = OtherEditorGroup(editorGroups.ActiveGroup());
             auto view = editorGroups.Find(editorGroups.Selected(group));
             if (!view || !otherEditorRenderer || otherRenderedView != view->id) return;
@@ -158,7 +170,7 @@ namespace winrt::Folia::implementation {
         splitFraction = .5;
         ActivateView(view);
         RefreshDocumentTabs();
-        if (HasActiveEditor()) EditorSurface().Focus(FocusState::Programmatic);
+        FocusDocumentPresentation();
     }
 
     bool MainWindow::MoveEditorView(std::uint64_t view, EditorGroup group, std::size_t index) {
@@ -168,12 +180,17 @@ namespace winrt::Folia::implementation {
         if (!moved) return false;
         ActivateView(moved);
         RefreshDocumentTabs();
-        if (HasActiveEditor()) EditorSurface().Focus(FocusState::Programmatic);
+        FocusDocumentPresentation();
         return true;
     }
 
     void MainWindow::SaveEditorView(std::uint64_t view) {
         if (auto entry = editorGroups.Find(view); entry && HasActiveEditor()) {
+            if (entry->reading) {
+                if (auto reader = readingViews.find(view); reader != readingViews.end())
+                    entry->viewport = reader->second->Viewport();
+                return;
+            }
             entry->viewport = CaptureViewport(editorRenderer);
             if (workspaceDocuments.Active()->editor->presenter == WindowHandle())
                 entry->selection = editorSession().Selection();
@@ -181,6 +198,7 @@ namespace winrt::Folia::implementation {
     }
 
     void MainWindow::RestoreEditorView(WorkspaceEditorView const& view) {
+        if (view.reading) return;
         RestoreViewport(editorRenderer, view.viewport, [this] { RenderEditorSurface(); });
     }
 
@@ -188,7 +206,7 @@ namespace winrt::Folia::implementation {
         auto view = editorGroups.Selected(OtherEditorGroup(editorGroups.ActiveGroup()));
         if (!view || closePending || closingDocument) return false;
         ActivateView(view);
-        if (HasActiveEditor()) EditorSurface().Focus(FocusState::Programmatic);
+        FocusDocumentPresentation();
         return true;
     }
 
@@ -286,7 +304,9 @@ namespace winrt::Folia::implementation {
         OtherToolbarFilename().Text(name);
         auto editor = document->editor.get();
         const auto editorVisibility = editor ? Visibility::Visible : Visibility::Collapsed;
-        OtherEditorPane().Visibility(editorVisibility);
+        UpdateReadingViews();
+        auto reading = readingViews.contains(view->id);
+        OtherEditorPane().Visibility(reading ? Visibility::Collapsed : editorVisibility);
         OtherCharacterCount().Visibility(editorVisibility);
         OtherEncoding().Visibility(editorVisibility);
         OtherSourceMode().Visibility(editorVisibility);
@@ -311,7 +331,12 @@ namespace winrt::Folia::implementation {
         OtherEncoding().Content(box_value(encodingText));
         OtherEncoding().IsEnabled(editor->session.HasFile() && editor->loaded);
         OtherSourceMode().IsChecked(editor->session.IsSourceMode());
-        OtherSourceMode().IsEnabled(editor->loaded);
+        OtherSourceMode().IsEnabled(editor->loaded && !reading);
+        if (reading) {
+            otherRenderedView = 0;
+            otherScrollController.Stop();
+            return;
+        }
         auto surface = OtherEditorSurface();
         if (!editor->loaded || surface.ActualWidth() <= 0 || surface.ActualHeight() <= 0) return;
 
@@ -340,8 +365,10 @@ namespace winrt::Folia::implementation {
             otherAnimationController.PrepareRender();
             auto draw = [&] {
                 auto frame = editor->session.RenderFrame();
-                frame.selection = folia::TextSelection::caret(frame.selection.active);
+                auto selection = view->selection.value_or(frame.selection);
+                frame.selection = folia::TextSelection::caret(selection.active);
                 frame.tableSelection.reset();
+                frame.tableTextOwner = editor->session.TableTextOwner(frame.selection).value_or(folia::NodeId{});
                 renderer.Render(frame);
             };
             if (std::exchange(otherRenderedView, view->id) != view->id) {

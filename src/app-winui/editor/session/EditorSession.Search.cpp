@@ -5,12 +5,12 @@ namespace winrt::Folia
 {
     EditorSearchSummary EditorSession::Search(
         std::u32string_view query,
-        folia::SearchOptions options)
+        folia::SearchOptions options, bool rendered)
     {
         ClearSearch();
         if (query.empty()) return {};
 
-        if (core_->editor.source_editor())
+        if (!rendered && core_->editor.source_editor())
         {
             auto result = folia::search_text(core_->editor.source_editor()->source(), query, options);
             if (!result.valid()) return {0, std::move(result.error)};
@@ -64,11 +64,8 @@ namespace winrt::Folia
 
     bool EditorSession::ActivateSearchMatch(std::size_t index)
     {
-        if (index >= core_->searchTargets.size()) return false;
+        if (!HighlightSearchMatch(index)) return false;
         auto const& target = core_->searchTargets[index];
-        if (target.spans.empty()) return false;
-        core_->activeSearchMatch = index;
-        RebuildSearchHighlights();
 
         if (core_->editor.source_editor() && target.sourceRange)
         {
@@ -87,6 +84,17 @@ namespace winrt::Folia
                 {last.container_id, last.source_range.end, folia::TextAffinity::Upstream}});
         }
         return true;
+    }
+
+    std::optional<folia::TextPosition> EditorSession::HighlightSearchMatch(std::size_t index)
+    {
+        if (index >= core_->searchTargets.size()) return {};
+        auto const& target = core_->searchTargets[index];
+        if (target.spans.empty()) return {};
+        core_->activeSearchMatch = index;
+        RebuildSearchHighlights();
+        auto const& first = target.spans.front();
+        return folia::TextPosition{first.container_id, first.source_range.start, folia::TextAffinity::Downstream};
     }
 
     bool EditorSession::CommitRenderedSearchReplacement(

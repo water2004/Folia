@@ -35,8 +35,8 @@ namespace
             session.SetText(source);
             renderer.Initialize(panel);
             renderer.Resize(panel, 540, 720);
-            auto context = renderer.CaptureMathPreparationContext();
-            auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            auto context = renderer.CaptureLayoutPreparationContext();
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             auto sheet = CreateEditorStyleSheet(context.theme);
             auto width = EditorDocumentContentWidth(context.surfaceWidth, sheet.horizontalPadding);
             auto checkFormula = [&](std::u32string_view tex, bool display, float available)
@@ -64,7 +64,7 @@ namespace
                     if (item.kind == folia::InlineRenderItem::Kind::Math)
                         checkFormula(item.text, item.special().display == folia::MathDisplayMode::Block, available);
             }
-            renderer.AdoptMathPreparation(std::move(prepared));
+            renderer.AdoptLayoutPreparation(std::move(prepared));
             renderer.SetInvalidateCallback([this]
             {
                 ++completions;

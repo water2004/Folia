@@ -12,7 +12,8 @@ namespace winrt::Folia::implementation {
     void MainWindow::UpdateWorkspaceContent() {
         auto editing = HasActiveEditor();
         auto editorVisibility = editing ? Visibility::Visible : Visibility::Collapsed;
-        EditorPane().Visibility(editorVisibility);
+        UpdateReadingViews();
+        EditorPane().Visibility(ActiveReadingView() ? Visibility::Collapsed : editorVisibility);
         CharacterCountText().Visibility(editorVisibility);
         SourceModeButton().Visibility(editorVisibility);
         ReadingTextLayoutButton().Visibility(editorVisibility);

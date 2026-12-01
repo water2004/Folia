@@ -29,7 +29,7 @@ namespace
                 L"```mermaid\nflowchart LR\nA[Preview] --> B[PDF]\n```\n\n"
                 L"![Folia](StoreLogo.png)\n");
             auto base = (root / "src/app-winui/Assets").wstring();
-            auto model = session.BuildPrintRenderModel();
+            auto model = session.BuildPublicationRenderModel();
             winrt::Folia::detail::EditorRenderFrame frame{model, {}, {}, base};
             frame.readOnlyPresentation = true;
             EditorPrintSettings settings;

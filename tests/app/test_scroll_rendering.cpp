@@ -43,9 +43,9 @@ namespace {
             set_stage("initialize renderer");
             renderer.Initialize(panel);
             renderer.Resize(panel, 1280, 800);
-            auto context = renderer.CaptureMathPreparationContext();
+            auto context = renderer.CaptureLayoutPreparationContext();
             set_stage("prepare math");
-            renderer.AdoptMathPreparation(EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {}));
+            renderer.AdoptLayoutPreparation(EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {}));
             set_stage("first render");
             renderer.Render(session.RenderFrame());
             std::fprintf(stderr, "scroll rendering document_bytes=%zu maximum_offset=%.3f\n", bytes.size(), renderer.MaximumScrollOffset());

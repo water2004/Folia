@@ -21,6 +21,9 @@ Source ownership:
   must not introduce parallel selections or cached document models.
 - `editor/interaction/` owns routed events, text input, scrolling and frame
   scheduling. It translates input into platform actions and core commands.
+- `editor/reading/` owns the read-only document surface, its viewport and the
+  reflow transition. It publishes background layout through the same renderer
+  used by print and tracks the active request across split-pane rehosting.
 - `editor/document/` coordinates document open, save, reload, file relocation,
   clipboard and unsaved state with each tab's session. Windows storage adapters
   own file watching and filesystem operations.

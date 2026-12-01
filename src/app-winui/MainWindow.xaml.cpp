@@ -181,7 +181,7 @@ namespace winrt::Folia::implementation
 
     void MainWindow::ToggleSourceMode()
     {
-        if (!HasActiveEditor() || workspaceDocuments.Active()->editor->opening || documentController().IsLoading()) return;
+        if (!HasActiveEditor() || IsReadingActive() || workspaceDocuments.Active()->editor->opening || documentController().IsLoading()) return;
         if (!editorSession().ToggleSourceMode())
         {
             UpdateSourceModeUi();
@@ -211,6 +211,7 @@ namespace winrt::Folia::implementation
 
     void MainWindow::InitializeTextInput()
     {
+        if (IsReadingActive()) return;
         textInputController.Attach(
             editorSession(),
             editorRenderer,
@@ -226,7 +227,7 @@ namespace winrt::Folia::implementation
 
     bool MainWindow::ExecuteEditorCommand(folia::Command const& command)
     {
-        if (windowClosed || SettingsActive() || !HasActiveEditor()
+        if (windowClosed || SettingsActive() || !HasActiveEditor() || IsReadingActive()
             || workspaceDocuments.Active()->editor->opening || documentController().IsLoading()) return false;
         if (command.kind == folia::CommandKind::CopyTable) return documentController().CopyTable();
         if (command.kind == folia::CommandKind::CopyPlainTable) return documentController().CopyTable(false, true);
@@ -267,7 +268,7 @@ namespace winrt::Folia::implementation
         textInputController.NotifySelectionChanged();
         editorRenderer.ScrollToPosition(position);
         RenderEditorSurface();
-        EditorSurface().Focus(Microsoft::UI::Xaml::FocusState::Programmatic);
+        FocusDocumentPresentation();
     }
 
     void MainWindow::ShowFootnoteFlyout(
@@ -463,6 +464,7 @@ namespace winrt::Folia::implementation
 
     void MainWindow::ResizeEditorSurface(double width, double height)
     {
+        if (IsReadingActive()) return;
         try
         {
             editorRenderer.Resize(EditorSurface(), width, height);
@@ -476,7 +478,9 @@ namespace winrt::Folia::implementation
 
     void MainWindow::RenderEditorSurface()
     {
-        if (windowClosed || !HasActiveEditor() || !EditorSurface().IsLoaded()) return;
+        if (windowClosed || !HasActiveEditor()) return;
+        if (IsReadingActive()) { UpdateReadingViews(); return; }
+        if (!EditorSurface().IsLoaded()) return;
         try
         {
             auto snippetPlaceholders = keyboardController.SnippetPlaceholders();

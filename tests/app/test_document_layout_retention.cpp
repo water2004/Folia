@@ -523,8 +523,8 @@ namespace {
         "document layout background preparation publishes geometry without graphics objects"_test = [] {
             EditorSession session;
             session.SetText(winrt::to_hstring(RepeatedList(257, "- ")));
-            EditorMathPreparationContext context{folia::default_theme_profile(), 1, 600, 400, true};
-            auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            EditorLayoutPreparationContext context{folia::default_theme_profile(), 1, 600, 400, true};
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             expect(fatal(prepared->document != nullptr));
             expect(prepared->document->geometry.Initialized());
             expect(prepared->document->totalHeight > 400);
@@ -539,7 +539,7 @@ namespace {
             bool canceled = false;
             auto fragments = session.RenderModel().blocks.size();
             try {
-                (void)EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, stop.get_token(),
+                (void)EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, stop.get_token(),
                     [&](std::size_t completed, std::size_t) {
                         if (completed == fragments + 1) stop.request_stop();
                     });
@@ -701,8 +701,8 @@ namespace {
             expect(fatal(session.RenderModel().virtualized));
             auto fragments = session.RenderModel().blocks.size();
             expect(fragments > 2000_u);
-            EditorMathPreparationContext context{folia::default_theme_profile(), 1, 1200, 800, true};
-            auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            EditorLayoutPreparationContext context{folia::default_theme_profile(), 1, 1200, 800, true};
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             report("measured-and-released");
             expect(fatal(prepared->document != nullptr));
             expect(prepared->document->geometry.Size() == fragments);

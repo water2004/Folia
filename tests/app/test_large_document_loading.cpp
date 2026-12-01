@@ -69,9 +69,9 @@ namespace
             auto serialized = session.TextUtf8();
             log("serialization");
             expect(serialized == source);
-            winrt::Folia::EditorMathPreparationContext context{
+            winrt::Folia::EditorLayoutPreparationContext context{
                 folia::default_theme_profile(), 0, 1200, 800, true};
-            auto prepared = winrt::Folia::EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            auto prepared = winrt::Folia::EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             log("math preparation");
             expect(prepared != nullptr);
             auto const& block = session.RenderModel().blocks.front();

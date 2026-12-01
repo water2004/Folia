@@ -6,10 +6,11 @@
 #include "editor/rendering/layout/EditorPreparedDocument.h"
 
 import folia.app.text_layout_options;
+import folia.core.paragraph_breaks;
 
 namespace winrt::Folia
 {
-    struct EditorMathPreparationContext
+    struct EditorLayoutPreparationContext
     {
         folia::ThemeProfile theme;
         std::uint64_t themeRevision = 0;
@@ -20,13 +21,14 @@ namespace winrt::Folia
         MediaDisplaySettings media;
         std::optional<float> imageMaxHeight;
         TextLayoutOptions textLayout;
+        folia::ParagraphLayout paragraphs = folia::ParagraphLayout::Standard;
     };
 
     // Completed math results and compact measured geometry leave background
     // preparation. No text layouts, paint plans or GPU resources cross threads.
-    struct EditorMathPreparation
+    struct EditorLayoutPreparation
     {
-        EditorMathPreparationContext context;
+        EditorLayoutPreparationContext context;
         folia::platform::MathJaxRenderer math;
         std::size_t formulaCount = 0;
         std::unique_ptr<EditorPreparedDocument> document;

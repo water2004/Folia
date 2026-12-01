@@ -27,8 +27,8 @@ namespace
                 }
                 session.SetText(winrt::hstring(source));
                 const auto original = session.TextUtf8();
-                EditorMathPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
-                auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+                EditorLayoutPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
+                auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
                 auto stats = prepared->math.Snapshot();
                 expect(prepared->formulaCount == 65_u);
                 expect(stats.nativeBatches == 3_u);
@@ -60,10 +60,10 @@ namespace
             EditorSession session;
             session.SetText(L"Body $x+1$.\n\n# Title $x+1$\n\n"
                 L"> ## Quoted heading $x+1$\n>\n> Body $x+1$.\n\n#### Subheading $x+1$");
-            EditorMathPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
+            EditorLayoutPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
             context.textLayout.font = 130;
             auto frame = session.RenderFrame();
-            auto prepared = EditorSurfaceRenderer::PrepareMath(frame, context, {}, {});
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(frame, context, {}, {});
             expect(prepared->formulaCount == 5_u);
 
             auto const sheet = CreateEditorStyleSheet(context.theme, context.textLayout);
@@ -103,12 +103,12 @@ namespace
         };
         "math opening reuses duplicates and cancels staged requests"_test = []
         {
-            EditorMathPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
+            EditorLayoutPreparationContext context{folia::default_theme_profile(), 1, 900, 600, true};
             EditorSession session;
             std::wstring source;
             for (int i = 0; i < 96; ++i) source += L"Same $x+1$ and $y+2$.\n\n";
             session.SetText(winrt::hstring(source));
-            auto prepared = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             auto stats = prepared->math.Snapshot();
             expect(prepared->formulaCount == 192_u);
             expect(stats.entries == 2_u && stats.nativeRenders == 2_u);
@@ -118,13 +118,13 @@ namespace
             bool canceled = false;
             try
             {
-                (void)EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, stop.get_token(),
+                (void)EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, stop.get_token(),
                     [&](std::size_t completed, std::size_t) { if (completed == 17) stop.request_stop(); });
             }
             catch (winrt::hresult_canceled const&) { canceled = true; }
             expect(canceled);
             // A canceled preparation must not affect a later request/session.
-            auto recovered = EditorSurfaceRenderer::PrepareMath(session.RenderFrame(), context, {}, {});
+            auto recovered = EditorSurfaceRenderer::PrepareDocumentLayout(session.RenderFrame(), context, {}, {});
             expect(recovered->formulaCount == 192_u);
             expect(recovered->math.Snapshot().pending == 0_u);
         };

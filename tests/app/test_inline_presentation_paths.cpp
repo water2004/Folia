@@ -587,8 +587,8 @@ namespace {
                     : L"<span style=\"color:#cc3355\">text $x+1$</span>\n");
                 auto frame = session.RenderFrame();
                 auto theme = folia::default_theme_profile(folia::Theme::Light);
-                EditorMathPreparationContext context{theme, 1, 600, 400, true};
-                auto prepared = EditorSurfaceRenderer::PrepareMath(frame, context, {}, {});
+                EditorLayoutPreparationContext context{theme, 1, 600, 400, true};
+                auto prepared = EditorSurfaceRenderer::PrepareDocumentLayout(frame, context, {}, {});
                 auto sheet = CreateEditorStyleSheet(theme);
                 if (frame.materializeBlocks) frame.materializeBlocks(0, frame.renderModel.blocks.size());
                 auto const& block = frame.renderModel.blocks.front();
