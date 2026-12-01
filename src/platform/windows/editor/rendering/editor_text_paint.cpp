@@ -84,6 +84,40 @@ public:
 };
 }
 
+std::vector<GlyphSideSpace> MeasureGlyphSideSpace(
+    IDWriteTextLayout& layout, std::span<const UINT32> positions)
+{
+    std::vector<GlyphSideSpace> result(positions.size());
+    if (positions.empty()) return result;
+    auto collector = Microsoft::WRL::Make<TextRenderer>();
+    collector->glyph = [&](float, float, auto, DWRITE_GLYPH_RUN const* run,
+        DWRITE_GLYPH_RUN_DESCRIPTION const* description, auto) {
+        if (!description || !description->clusterMap || run->isSideways || (run->bidiLevel & 1)) return S_OK;
+        auto begin = description->textPosition, end = begin + description->stringLength;
+        auto at = std::ranges::lower_bound(positions, begin);
+        if (at == positions.end() || *at >= end) return S_OK;
+        DWRITE_FONT_METRICS font{};
+        run->fontFace->GetMetrics(&font);
+        if (!font.designUnitsPerEm) return S_OK;
+        auto scale = run->fontEmSize / font.designUnitsPerEm;
+        for (; at != positions.end() && *at < end; ++at)
+        {
+            auto glyph = description->clusterMap[*at - begin];
+            if (glyph >= run->glyphCount) continue;
+            DWRITE_GLYPH_METRICS metrics{};
+            if (FAILED(run->fontFace->GetDesignGlyphMetrics(run->glyphIndices + glyph, 1, &metrics, FALSE))) continue;
+            auto advance = run->glyphAdvances ? run->glyphAdvances[glyph] : metrics.advanceWidth * scale;
+            auto leading = metrics.leftSideBearing * scale
+                + (run->glyphOffsets ? run->glyphOffsets[glyph].advanceOffset : 0);
+            auto ink = (static_cast<float>(metrics.advanceWidth) - metrics.leftSideBearing - metrics.rightSideBearing) * scale;
+            result[at - positions.begin()] = {(std::max)(0.f, leading), (std::max)(0.f, advance - leading - ink)};
+        }
+        return S_OK;
+    };
+    layout.Draw(nullptr, collector.Get(), 0, 0);
+    return result;
+}
+
 std::shared_ptr<const EditorTextPaintPlan> EditorTextPaintPlan::Prepare(IDWriteTextLayout* layout) {
     if (!layout) return {};
     auto plan = std::make_shared<EditorTextPaintPlan>();

@@ -597,6 +597,9 @@
     <ClCompile Include="..\platform\windows\editor\layout\editor_inline_layout.ixx">
       <Filter>Platform Modules\Windows Editor</Filter>
     </ClCompile>
+    <ClCompile Include="..\platform\windows\editor\layout\editor_paragraph_layout.ixx">
+      <Filter>Platform Modules\Windows Editor</Filter>
+    </ClCompile>
     <ClCompile Include="..\platform\windows\editor\layout\editor_display_mapping.ixx">
       <Filter>Platform Modules\Windows Editor</Filter>
     </ClCompile>
@@ -790,6 +793,9 @@
       <Filter>Core Modules\Editing</Filter>
     </ClCompile>
     <ClCompile Include="..\core\rendering\layout_plan.ixx">
+      <Filter>Core Modules\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="..\core\rendering\paragraph_breaks.ixx">
       <Filter>Core Modules\Rendering</Filter>
     </ClCompile>
     <ClCompile Include="..\core\model\metadata.ixx">
