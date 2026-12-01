@@ -21,6 +21,11 @@ powershell -ExecutionPolicy Bypass -File .\tools\generate-third-party-notices.ps
 
 Folia itself is licensed under the MIT License in `LICENSE`.
 
+## PDF writing
+
+- PDFio 1.6.0 uses the Apache License 2.0. Its source and notices are in third_party/pdfio.
+- zlib 1.4 uses the zlib License. Its source and license are in third_party/zlib.
+
 ## AI protocols
 
 - nlohmann/json 3.12.0: MIT. Source, license and hash are in

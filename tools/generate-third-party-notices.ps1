@@ -41,6 +41,9 @@ Add-Line
 Add-Line 'This file is generated from the dependency versions locked in this repository.'
 Add-Line 'Folia itself is licensed separately under the MIT License in LICENSE.'
 Add-Line
+Add-LicenseFile 'PDFio 1.6.0 — Apache License 2.0' (Join-Path $Root 'third_party\pdfio\LICENSE')
+Add-LicenseFile 'PDFio 1.6.0 — NOTICE' (Join-Path $Root 'third_party\pdfio\NOTICE')
+Add-LicenseFile 'zlib 1.4 — zlib License' (Join-Path $Root 'third_party\zlib\LICENSE')
 Add-LicenseFile 'nlohmann/json 3.12.0 — MIT' `
     (Join-Path $Root 'third_party\nlohmann-json\LICENSE.MIT')
 
