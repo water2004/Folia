@@ -19,8 +19,8 @@
   <data name="ReloadTooltip" xml:space="preserve"><value>从磁盘重新加载当前文档 (F5)</value></data>
   <data name="Save" xml:space="preserve"><value>保存</value></data>
   <data name="SaveTooltip" xml:space="preserve"><value>保存当前文档</value></data>
-  <data name="Pdf" xml:space="preserve"><value>PDF</value></data>
-  <data name="PdfTooltip" xml:space="preserve"><value>使用 Windows PDF 打印导出</value></data>
+  <data name="Pdf" xml:space="preserve"><value>打印预览</value></data>
+  <data name="PdfTooltip" xml:space="preserve"><value>打开打印预览并保存为 PDF</value></data>
   <data name="Bold" xml:space="preserve"><value>粗体</value></data>
   <data name="FormatDocument" xml:space="preserve"><value>格式化文档</value></data>
   <data name="Italic" xml:space="preserve"><value>斜体</value></data>
@@ -655,4 +655,42 @@
   <data name="TextLayoutLineSpacing" xml:space="preserve"><value>行距</value></data>
   <data name="TextLayoutMargin" xml:space="preserve"><value>页边距</value></data>
   <data name="TextLayoutReset" xml:space="preserve"><value>恢复默认</value></data>
+  <data name="PrintPreview" xml:space="preserve"><value>打印预览</value></data>
+  <data name="PrintTabTitle" xml:space="preserve"><value>打印 · {0}</value></data>
+  <data name="PrintRefresh" xml:space="preserve"><value>更新文档内容</value></data>
+  <data name="PrintPageJump" xml:space="preserve"><value>跳转到页码</value></data>
+  <data name="PrintZoom" xml:space="preserve"><value>预览缩放</value></data>
+  <data name="PrintArrangement" xml:space="preserve"><value>纸页排列</value></data>
+  <data name="PrintAutoColumns" xml:space="preserve"><value>自动排列</value></data>
+  <data name="PrintOneColumn" xml:space="preserve"><value>单列</value></data>
+  <data name="PrintTwoColumns" xml:space="preserve"><value>双列</value></data>
+  <data name="PrintThreeColumns" xml:space="preserve"><value>三列</value></data>
+  <data name="PrintFitWidth" xml:space="preserve"><value>适合宽度</value></data>
+  <data name="PrintFitPage" xml:space="preserve"><value>整页适配</value></data>
+  <data name="PrintLayout" xml:space="preserve"><value>页面版式</value></data>
+  <data name="PrintPaper" xml:space="preserve"><value>纸张大小</value></data>
+  <data name="PrintOrientation" xml:space="preserve"><value>纸张方向</value></data>
+  <data name="PrintPortrait" xml:space="preserve"><value>纵向</value></data>
+  <data name="PrintLandscape" xml:space="preserve"><value>横向</value></data>
+  <data name="PrintMargin" xml:space="preserve"><value>页边距（毫米）</value></data>
+  <data name="PrintFont" xml:space="preserve"><value>字号（%）</value></data>
+  <data name="PrintLineSpacing" xml:space="preserve"><value>行距（%）</value></data>
+  <data name="PrintPageNumbers" xml:space="preserve"><value>页码</value></data>
+  <data name="PrintNumberPosition" xml:space="preserve"><value>页脚位置</value></data>
+  <data name="PrintNoNumbers" xml:space="preserve"><value>无</value></data>
+  <data name="PrintLeft" xml:space="preserve"><value>左侧</value></data>
+  <data name="PrintCenter" xml:space="preserve"><value>居中</value></data>
+  <data name="PrintRight" xml:space="preserve"><value>右侧</value></data>
+  <data name="PrintFirstNumber" xml:space="preserve"><value>正文起始页码</value></data>
+  <data name="PrintCover" xml:space="preserve"><value>封面</value></data>
+  <data name="PrintIncludeCover" xml:space="preserve"><value>添加封面</value></data>
+  <data name="PrintCoverTitle" xml:space="preserve"><value>标题</value></data>
+  <data name="PrintCoverSubtitle" xml:space="preserve"><value>副标题</value></data>
+  <data name="PrintCoverAuthor" xml:space="preserve"><value>作者</value></data>
+  <data name="PrintPreparing" xml:space="preserve"><value>正在准备预览…</value></data>
+  <data name="PrintPreviewFailed" xml:space="preserve"><value>无法准备预览：{0}</value></data>
+  <data name="PrintSave" xml:space="preserve"><value>保存 PDF</value></data>
+  <data name="PrintRetry" xml:space="preserve"><value>重试预览</value></data>
+  <data name="PrintSavingPage" xml:space="preserve"><value>正在保存 PDF，已写入 {0} 页</value></data>
+  <data name="PrintSaved" xml:space="preserve"><value>PDF 已保存</value></data>
 </root>

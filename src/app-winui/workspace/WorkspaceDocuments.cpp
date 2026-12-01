@@ -74,6 +74,23 @@ namespace winrt::Folia {
         return settings;
     }
 
+    std::shared_ptr<WorkspaceDocument> WorkspaceDocuments::FindPrint(std::uint64_t source) const noexcept {
+        auto found = std::ranges::find_if(documents_, [&](auto const& doc) {
+            return doc->kind == WorkspaceTabKind::Print && doc->printSource == source;
+        });
+        return found == documents_.end() ? nullptr : *found;
+    }
+
+    std::shared_ptr<WorkspaceDocument> WorkspaceDocuments::OpenPrint(std::uint64_t source, std::wstring title) {
+        if (auto existing = FindPrint(source)) return existing;
+        auto tab = std::make_shared<WorkspaceDocument>(AllocateWorkspaceItemId(), WorkspaceTabKind::Print);
+        tab->printSource = source;
+        tab->printTitle = std::move(title);
+        tab->kept = true;
+        documents_.push_back(tab);
+        return tab;
+    }
+
     std::shared_ptr<WorkspaceDocument> WorkspaceDocuments::FindChat(std::string_view id) const noexcept {
         auto found = std::ranges::find_if(documents_, [&](auto const& doc) {
             return doc->kind == WorkspaceTabKind::Chat && doc->chatId == id;

@@ -5,7 +5,7 @@ namespace winrt::Folia {
     std::optional<std::uint64_t> EditorDocumentController::BeginFileRelocation() {
         if (!state_->session || !state_->session->HasFile() || state_->fileRelocating
             || state_->saving || state_->pasting || state_->confirmingClose
-            || state_->documentLoading || state_->pdfExporting) return std::nullopt;
+            || state_->documentLoading) return std::nullopt;
         StopWatching(state_);
         state_->fileRelocating = true;
         return ++state_->fileRelocationSerial;

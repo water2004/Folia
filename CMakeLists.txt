@@ -61,6 +61,7 @@ add_subdirectory(src/markdown)
 add_subdirectory(src/math/editor)
 add_subdirectory(src/highlight)
 add_subdirectory(src/ai)
+add_subdirectory(src/pdf)
 
 set(FOLIA_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 include(cmake/FoliaCore.cmake)
@@ -107,7 +108,7 @@ if(WIN32)
         target_sources(folia_platform PUBLIC
             FILE_SET CXX_MODULES FILES ${FOLIA_PLATFORM_MODULE})
         target_sources(folia_platform PRIVATE ${FOLIA_PLATFORM_SRC})
-        target_link_libraries(folia_platform PUBLIC folia_core folia_highlight)
+        target_link_libraries(folia_platform PUBLIC folia_core folia_highlight PRIVATE folia::pdf)
         target_include_directories(folia_platform PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src/platform)
         if(FOLIA_WINSDK_INC)
@@ -120,7 +121,7 @@ if(WIN32)
         target_link_libraries(folia_platform PUBLIC
             dwrite d2d1 d3d11 dxgi windowscodecs dwmapi uxtheme shlwapi
             ole32 oleaut32 uuid user32 gdi32 comctl32
-            shell32 advapi32 imm32 propsys runtimeobject winspool)
+            shell32 advapi32 imm32 propsys runtimeobject)
 
         add_subdirectory(src/platform/windows/ai)
         add_subdirectory(src/platform/windows/completion)
@@ -140,6 +141,7 @@ include(tests/cmake/Support.cmake)
 set(FOLIA_CORE_TEST_TARGET FoliaTests)
 include(tests/cmake/Core.cmake)
 include(tests/cmake/Completion.cmake)
+include(tests/cmake/Pdf.cmake)
 include(tests/cmake/MathEditor.cmake)
 include(tests/cmake/Math.cmake)
 

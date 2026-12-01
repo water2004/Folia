@@ -30,6 +30,7 @@
 #include "workspace/WorkspaceSidebarMotion.h"
 
 namespace winrt::Folia::chat { class ChatView; struct ViewHost; }
+namespace winrt::Folia { class PrintView; struct EditorPrintSource; }
 
 namespace winrt::Folia::implementation
 {
@@ -171,6 +172,12 @@ namespace winrt::Folia::implementation
         void UpdateAgentChatTheme();
         void UpdateAgentChatMedia();
         void ReleaseClosedAgentChats();
+        void OpenPrintTab();
+        void UpdatePrintTabs();
+        void RegisterPrintTabs();
+        void TakePrintView(MainWindow& source, std::uint64_t id);
+        std::shared_ptr<EditorPrintSource const> CapturePrintSource(std::uint64_t id);
+        std::function<std::shared_ptr<EditorPrintSource const>()> PrintSourceCallback(std::uint64_t id);
         winrt::fire_and_forget ManageAgentChat(std::string id, bool remove);
         void SetSidebarOpen(bool open);
         void UpdateWorkspaceAppearance(WorkspaceAppearance const& settings);
@@ -313,6 +320,7 @@ namespace winrt::Folia::implementation
         WorkspacePane workspacePane = WorkspacePane::Files;
         std::unordered_map<std::string, int> chatListIndex;
         std::unordered_map<std::uint64_t, std::shared_ptr<chat::ChatView>> agentChatViews;
+        std::unordered_map<std::uint64_t, std::shared_ptr<PrintView>> printViews;
         bool updatingRailSelection = false;
         TabDragPresentation dragPresentation;
         std::optional<float> tabGrabOffset;

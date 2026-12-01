@@ -57,15 +57,6 @@ namespace winrt::Folia
     {
         StopWatching(state_);
         state_->loadStop.request_stop();
-        state_->cancelRequested = true;
-        state_->pdfExporting = false;
-        if (state_->pdfWork) state_->pdfWork->stop.request_stop();
-        if (!state_->pdfWork && !state_->pdfOutputPath.empty())
-        {
-            std::error_code ignored;
-            std::filesystem::remove(state_->pdfOutputPath, ignored);
-            state_->pdfOutputPath.clear();
-        }
         state_->generation.fetch_add(1);
         state_->documentGeneration.fetch_add(1);
         state_->presenting = false;
@@ -85,6 +76,11 @@ namespace winrt::Folia
         state_->confirmUnsaved = {};
         state_->pickSaveFile = {};
         state_->dispatcher = nullptr;
+    }
+
+    void EditorDocumentController::CancelOperation()
+    {
+        if (state_->documentLoading) state_->loadStop.request_stop();
     }
 
     void EditorDocumentController::OpenDocument()

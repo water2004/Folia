@@ -19,8 +19,8 @@
   <data name="ReloadTooltip" xml:space="preserve"><value>Reload the current document from disk (F5)</value></data>
   <data name="Save" xml:space="preserve"><value>Save</value></data>
   <data name="SaveTooltip" xml:space="preserve"><value>Save the current document</value></data>
-  <data name="Pdf" xml:space="preserve"><value>PDF</value></data>
-  <data name="PdfTooltip" xml:space="preserve"><value>Export with Windows PDF printing</value></data>
+  <data name="Pdf" xml:space="preserve"><value>Print preview</value></data>
+  <data name="PdfTooltip" xml:space="preserve"><value>Open print preview and save as PDF</value></data>
   <data name="Bold" xml:space="preserve"><value>Bold</value></data>
   <data name="FormatDocument" xml:space="preserve"><value>Format document</value></data>
   <data name="Italic" xml:space="preserve"><value>Italic</value></data>
@@ -655,4 +655,42 @@
   <data name="TextLayoutLineSpacing" xml:space="preserve"><value>Line spacing</value></data>
   <data name="TextLayoutMargin" xml:space="preserve"><value>Page margins</value></data>
   <data name="TextLayoutReset" xml:space="preserve"><value>Restore defaults</value></data>
+  <data name="PrintPreview" xml:space="preserve"><value>Print preview</value></data>
+  <data name="PrintTabTitle" xml:space="preserve"><value>Print · {0}</value></data>
+  <data name="PrintRefresh" xml:space="preserve"><value>Refresh from document</value></data>
+  <data name="PrintPageJump" xml:space="preserve"><value>Go to page</value></data>
+  <data name="PrintZoom" xml:space="preserve"><value>Preview zoom</value></data>
+  <data name="PrintArrangement" xml:space="preserve"><value>Page arrangement</value></data>
+  <data name="PrintAutoColumns" xml:space="preserve"><value>Automatic</value></data>
+  <data name="PrintOneColumn" xml:space="preserve"><value>One column</value></data>
+  <data name="PrintTwoColumns" xml:space="preserve"><value>Two columns</value></data>
+  <data name="PrintThreeColumns" xml:space="preserve"><value>Three columns</value></data>
+  <data name="PrintFitWidth" xml:space="preserve"><value>Fit width</value></data>
+  <data name="PrintFitPage" xml:space="preserve"><value>Fit page</value></data>
+  <data name="PrintLayout" xml:space="preserve"><value>Page layout</value></data>
+  <data name="PrintPaper" xml:space="preserve"><value>Paper size</value></data>
+  <data name="PrintOrientation" xml:space="preserve"><value>Orientation</value></data>
+  <data name="PrintPortrait" xml:space="preserve"><value>Portrait</value></data>
+  <data name="PrintLandscape" xml:space="preserve"><value>Landscape</value></data>
+  <data name="PrintMargin" xml:space="preserve"><value>Margins (mm)</value></data>
+  <data name="PrintFont" xml:space="preserve"><value>Font size (%)</value></data>
+  <data name="PrintLineSpacing" xml:space="preserve"><value>Line spacing (%)</value></data>
+  <data name="PrintPageNumbers" xml:space="preserve"><value>Page numbers</value></data>
+  <data name="PrintNumberPosition" xml:space="preserve"><value>Position in footer</value></data>
+  <data name="PrintNoNumbers" xml:space="preserve"><value>None</value></data>
+  <data name="PrintLeft" xml:space="preserve"><value>Left</value></data>
+  <data name="PrintCenter" xml:space="preserve"><value>Center</value></data>
+  <data name="PrintRight" xml:space="preserve"><value>Right</value></data>
+  <data name="PrintFirstNumber" xml:space="preserve"><value>First number</value></data>
+  <data name="PrintCover" xml:space="preserve"><value>Cover page</value></data>
+  <data name="PrintIncludeCover" xml:space="preserve"><value>Include cover</value></data>
+  <data name="PrintCoverTitle" xml:space="preserve"><value>Title</value></data>
+  <data name="PrintCoverSubtitle" xml:space="preserve"><value>Subtitle</value></data>
+  <data name="PrintCoverAuthor" xml:space="preserve"><value>Author</value></data>
+  <data name="PrintPreparing" xml:space="preserve"><value>Preparing preview…</value></data>
+  <data name="PrintPreviewFailed" xml:space="preserve"><value>Could not prepare preview: {0}</value></data>
+  <data name="PrintSave" xml:space="preserve"><value>Save PDF</value></data>
+  <data name="PrintRetry" xml:space="preserve"><value>Retry preview</value></data>
+  <data name="PrintSavingPage" xml:space="preserve"><value>Saving PDF · {0} pages written</value></data>
+  <data name="PrintSaved" xml:space="preserve"><value>PDF saved</value></data>
 </root>

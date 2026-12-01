@@ -147,7 +147,7 @@ namespace winrt::Folia
 
     void EditorSurfaceRenderer::Invalidate()
     {
-        if (rendering || exporting) { deferredInvalidate = true; return; }
+        if (rendering) { deferredInvalidate = true; return; }
         if (!mathDispatcher) return; // Offscreen exporters have no UI to repaint.
         auto state = invalidationState;
         {
@@ -188,20 +188,6 @@ namespace winrt::Folia
         auto completion = EmbeddedCompletionCallback();
         svgNormalizer.SetCompletionCallback(completion);
         mermaid.SetCompletionCallback(std::move(completion));
-    }
-
-    void EditorSurfaceRenderer::InitializeForPdf()
-    {
-        if (resources.Ready()) return;
-        constexpr float pageWidth = 210.0f / 25.4f * 96.0f;
-        constexpr float pageHeight = 297.0f / 25.4f * 96.0f;
-        constexpr float pageMargin = 48.0f;
-        resources.InitializeOffscreen(
-            styleSheet,
-            pageWidth - pageMargin * 2.0f,
-            pageHeight - pageMargin * 2.0f);
-        winrt::Microsoft::UI::Dispatching::DispatcherQueue noDispatcher{nullptr};
-        renderCache.Attach(noDispatcher, {});
     }
 
     void EditorSurfaceRenderer::Resize(

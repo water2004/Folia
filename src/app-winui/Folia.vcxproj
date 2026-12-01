@@ -102,7 +102,7 @@
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>$(FoliaNativeMathImportLibrary);$(FoliaIcuRoot)lib64\icuin.lib;$(FoliaIcuRoot)lib64\icuuc.lib;$(FoliaIcuRoot)lib64\icudt.lib;winhttp.lib;advapi32.lib;ws2_32.lib;d2d1.lib;dxguid.lib;d3d11.lib;dwrite.lib;dxgi.lib;windowscodecs.lib;dwmapi.lib;shlwapi.lib;winspool.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(FoliaNativeMathImportLibrary);$(FoliaIcuRoot)lib64\icuin.lib;$(FoliaIcuRoot)lib64\icuuc.lib;$(FoliaIcuRoot)lib64\icudt.lib;winhttp.lib;advapi32.lib;ws2_32.lib;d2d1.lib;dxguid.lib;d3d11.lib;dwrite.lib;dxgi.lib;windowscodecs.lib;dwmapi.lib;shlwapi.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>%(AdditionalOptions) /STACK:33554432</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
@@ -260,8 +260,12 @@
     <ClInclude Include="workspace\FolderExplorerController.h" />
     <ClInclude Include="editor\document\EditorDocumentControllerState.h" />
     <ClInclude Include="MainWindow.Lifecycle.h" />
-    <ClInclude Include="..\platform\windows\printing\PdfPrintJob.h" />
-    <ClInclude Include="export\EditorPdfExportTypes.h" />
+    <ClInclude Include="..\platform\windows\printing\PrintPage.h" />
+    <ClInclude Include="..\platform\windows\printing\PrintPdf.h" />
+    <ClInclude Include="..\pdf\pdfio_information.h" />
+    <ClInclude Include="export\EditorPrintSettings.h" />
+    <ClInclude Include="export\EditorPrintWorker.h" />
+    <ClInclude Include="export\PrintView.h" />
     <ClInclude Include="workspace\EditorSidebarController.h" />
     <ClInclude Include="editor\rendering\EditorSurfaceRenderer.h" />
       <ClInclude Include="editor\rendering\media\EditorMathPreparation.h" />
@@ -809,6 +813,7 @@
     <ClCompile Include="workspace\WorkspaceFileCoordinator.cpp" />
     <ClCompile Include="workspace\FolderExplorerController.cpp" />
     <ClCompile Include="MainWindow.Agent.cpp" />
+    <ClCompile Include="MainWindow.Print.cpp" />
     <ClCompile Include="agent\ChatStore.cpp" />
     <ClCompile Include="agent\ChatJournal.cpp" />
     <ClCompile Include="agent\ChatModelTransport.cpp" />
@@ -839,15 +844,30 @@
     <ClCompile Include="..\encoding\document_encoding.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="export\EditorDocumentController.Pdf.cpp" />
-    <ClCompile Include="..\platform\windows\printing\PdfPrintJob.cpp">
+    <ClCompile Include="export\PrintView.cpp" />
+    <ClCompile Include="export\EditorPrintWorker.cpp" />
+    <ClCompile Include="..\platform\windows\printing\PrintPage.cpp;..\platform\windows\printing\PrintPdf.cpp;..\pdf\pdf.ixx">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\pdf\writer.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\third_party\pdfio;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\pdf\pdfio_information.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\third_party\pdfio;$(ProjectDir)..\..\third_party\zlib;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <UndefinePreprocessorDefinitions>WIN32_LEAN_AND_MEAN;%(UndefinePreprocessorDefinitions)</UndefinePreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\third_party\pdfio\*.c;..\..\third_party\zlib\*.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\third_party\zlib;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <UndefinePreprocessorDefinitions>WIN32_LEAN_AND_MEAN;%(UndefinePreprocessorDefinitions)</UndefinePreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="workspace\EditorSidebarController.cpp" />
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.cpp" />
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Document.cpp" />
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Interaction.cpp" />
-    <ClCompile Include="export\EditorSurfaceRenderer.Pdf.cpp" />
+    <ClCompile Include="export\EditorSurfaceRenderer.Print.cpp" />
     <ClCompile Include="..\platform\windows\media\math\MathJaxRenderer.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

@@ -90,7 +90,7 @@ namespace document_tests {
                 session.Open(file, text, {}, {});
                 saveTarget = file;
             } else session.SetText(text);
-            if (initializeRenderer) renderer.InitializeForPdf();
+            if (initializeRenderer) renderer.InitializeForPrint({});
             controller.Attach(session, {renderer, input,
                 [this](auto const& command) {
                     wrongThread |= ::GetCurrentThreadId() != thread;

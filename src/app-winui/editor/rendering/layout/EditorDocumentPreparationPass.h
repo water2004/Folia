@@ -45,7 +45,7 @@ namespace winrt::Folia
             float scrollOffset,
             bool printMode);
 
-        EditorDocumentPreparationResult Prepare();
+        EditorDocumentPreparationResult Prepare(std::stop_token stop = {});
 
     private:
         detail::EditorRenderFrame const& frame;

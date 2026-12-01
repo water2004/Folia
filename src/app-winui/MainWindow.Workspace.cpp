@@ -106,7 +106,8 @@ namespace winrt::Folia::implementation {
     }
 
     void MainWindow::ApplyBarLayout() {
-        const bool showTools = !SettingsActive() && workspaceDocuments.Active()->kind != WorkspaceTabKind::Chat;
+        auto usesTools = [](WorkspaceTabKind kind) { return kind == WorkspaceTabKind::Editor || kind == WorkspaceTabKind::Image; };
+        const bool showTools = usesTools(workspaceDocuments.Active()->kind);
         const bool overlay = showTools && appSettings.appearance.autoHideTools;
         Grid::SetRow(DocumentViewport(), overlay ? 0 : 1);
         Grid::SetRowSpan(DocumentViewport(), overlay ? 2 : 1);
@@ -114,7 +115,7 @@ namespace winrt::Folia::implementation {
         if (editorGroups.IsSplit()) {
             auto view = editorGroups.Find(editorGroups.Selected(OtherEditorGroup(editorGroups.ActiveGroup())));
             auto document = view ? workspaceDocuments.Find(view->document) : nullptr;
-            const bool available = document && document->kind != WorkspaceTabKind::Settings && document->kind != WorkspaceTabKind::Chat;
+            const bool available = document && usesTools(document->kind);
             const bool otherOverlay = available && appSettings.appearance.autoHideTools;
             Grid::SetRow(OtherDocumentViewport(), otherOverlay ? 0 : 1);
             Grid::SetRowSpan(OtherDocumentViewport(), otherOverlay ? 2 : 1);

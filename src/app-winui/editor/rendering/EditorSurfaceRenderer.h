@@ -13,7 +13,8 @@ import folia.platform.editor_scroll_state;
 #include "editor/rendering/EditorRenderCache.h"
 #include "editor/rendering/EditorRenderResources.h"
 #include "editor/rendering/EditorCaretAnimation.h"
-#include "export/EditorPdfExportTypes.h"
+#include "windows/printing/PrintPage.h"
+#include "export/EditorPrintSettings.h"
 
 namespace winrt::Folia
 {
@@ -40,7 +41,7 @@ namespace winrt::Folia
         ~EditorSurfaceRenderer();
 
         void Initialize(winrt::Microsoft::UI::Xaml::FrameworkElement const& host);
-        void InitializeForPdf();
+        void InitializeForPrint(EditorPrintSettings settings);
         void Resize(winrt::Microsoft::UI::Xaml::FrameworkElement const& host, double width, double height);
         void Render(detail::EditorRenderFrame const& frame);
         // A document transition may draw several layouts to restore its
@@ -57,11 +58,14 @@ namespace winrt::Folia
             EditorSurfaceRenderer& renderer_;
         };
         [[nodiscard]] FrameUpdate UpdateWithXaml();
-        EditorPdfExportProgress ExportPdfStep(
-            std::filesystem::path const& path,
-            std::wstring const& title,
-            detail::EditorRenderFrame const& frame);
-        void CancelPdfExport();
+        // Prepare the requested page boundary, returning false while its
+        // resources are loading or a preceding page is being measured.
+        bool PreparePrintPage(detail::EditorRenderFrame const& frame, std::size_t page);
+        std::size_t PreparedPrintPages() const noexcept;
+        std::size_t EstimatedPrintPages() const noexcept;
+        bool HasMorePrintPages() const noexcept;
+        folia::platform::PrintPage RecordPrintPage(detail::EditorRenderFrame const& frame, std::size_t page);
+        ID2D1DeviceContext& PrintDeviceContext() const noexcept { return *resources.d2dContext.Get(); }
         void SetTheme(folia::ThemeProfile const& value);
         bool SetTextLayout(TextLayoutOptions const& value);
         folia::ThemeProfile Theme() const;
@@ -139,12 +143,13 @@ namespace winrt::Folia
         }
 
     private:
-        struct PdfExportState;
+        struct PrintLayout;
         friend struct EditorRendererTestAccess;
 
         void DrawDocument(
             detail::EditorRenderFrame const& frame,
-            std::optional<float> sourceTopOverride = std::nullopt);
+            std::optional<float> sourceTopOverride = std::nullopt,
+            bool prepareOnly = false);
         void ClearPreparedDocument();
         void AttachMathCompletion();
         std::function<void()> EmbeddedCompletionCallback();
@@ -193,7 +198,7 @@ namespace winrt::Folia
         std::vector<D2D1_RECT_F> nonInteractiveRegions;
         std::optional<D2D1_RECT_F> inlineMathPreviewBounds;
         std::unique_ptr<EditorPreparedDocument> preparedDocument;
-        std::shared_ptr<PdfExportState> pdfExportState;
+        std::shared_ptr<PrintLayout> printLayout;
         std::uint64_t embeddedGeneration = 0;
         std::optional<std::uint64_t> mathModelRevision;
         std::optional<D2D1_POINT_2F> pointerPosition;
@@ -209,7 +214,6 @@ namespace winrt::Folia
         winrt::event_token xamlPresentation{};
         bool printMode = false;
         std::stop_token mathPreparationStop;
-        bool exporting = false;
         std::atomic_bool deferredInvalidate = false;
     };
 }

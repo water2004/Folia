@@ -8,7 +8,7 @@
 
 namespace winrt::Folia {
     enum class WorkspaceOpenMode { Preview, Keep, NewTab };
-    enum class WorkspaceTabKind { Editor, Image, Settings, Chat };
+    enum class WorkspaceTabKind { Editor, Image, Settings, Chat, Print };
 
     std::uint64_t AllocateWorkspaceItemId();
 
@@ -35,6 +35,8 @@ namespace winrt::Folia {
         std::filesystem::path path;
         const std::string referenceKey;
         std::string chatId, chatTitle;
+        std::uint64_t printSource = 0;
+        std::wstring printTitle;
         std::chrono::steady_clock::time_point lastActivated = std::chrono::steady_clock::now();
         bool kept = false;
     };
@@ -58,6 +60,8 @@ namespace winrt::Folia {
         std::shared_ptr<WorkspaceDocument> New(WorkspaceOpenMode mode = WorkspaceOpenMode::Keep);
         std::shared_ptr<WorkspaceDocument> FindSettings() const noexcept;
         std::shared_ptr<WorkspaceDocument> OpenSettings();
+        std::shared_ptr<WorkspaceDocument> FindPrint(std::uint64_t source) const noexcept;
+        std::shared_ptr<WorkspaceDocument> OpenPrint(std::uint64_t source, std::wstring title);
         std::shared_ptr<WorkspaceDocument> FindChat(std::string_view id) const noexcept;
         using PreviewFilter = std::function<bool(std::uint64_t)>;
         WorkspaceOpenResult OpenChat(std::string id, std::string title, WorkspaceOpenMode, PreviewFilter const& = {});

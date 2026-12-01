@@ -20,7 +20,8 @@ namespace winrt::Folia
 {
     void EditorSurfaceRenderer::DrawDocument(
         detail::EditorRenderFrame const& sourceFrame,
-        std::optional<float> sourceTopOverride)
+        std::optional<float> sourceTopOverride,
+        bool prepareOnly)
     {
         auto frame = sourceFrame;
         if (printMode) frame.completion.reset();
@@ -175,8 +176,10 @@ namespace winrt::Folia
             remoteImageGeneration,
             scrollOffset,
             printMode);
-        auto preparation = preparationPass.Prepare();
+        auto preparation = preparationPass.Prepare(printMode ? mathPreparationStop : std::stop_token{});
         scrollOffset = preparation.scrollOffset;
+        totalDocumentHeight = preparedDocument->totalHeight;
+        if (prepareOnly) return;
         if (preparation.invalidateRequested) Invalidate();
         if (!printMode) {
             const auto now = EditorCaretAnimation::Now();
@@ -224,7 +227,6 @@ namespace winrt::Folia
             visibleMathBlocks.push_back(frame.renderModel.blocks[index].id.v);
         mathJax.CancelOffscreenRenders(visibleMathBlocks);
         mathJax.SetVisibleSvgIds(visibleMath);
-        totalDocumentHeight = preparedDocument->totalHeight;
         if (!sourceTopOverride) scrollState.Clamp(MaximumScrollOffset());
     }
 

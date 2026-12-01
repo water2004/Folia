@@ -19,9 +19,7 @@ namespace winrt::Folia
         if (selectionBackground)
             resources.d2dContext->FillRectangle(*selectionBackground, resources.selectionBrush.Get());
         if (!layout) return;
-        auto infinity = std::numeric_limits<float>::infinity();
-        auto viewport = printMode ? D2D1::RectF(-infinity, -infinity, infinity, infinity)
-            : D2D1::RectF(0, 0, resources.surfaceWidthDip, resources.surfaceHeightDip);
+        auto viewport = D2D1::RectF(0, 0, resources.surfaceWidthDip, resources.surfaceHeightDip);
         std::pair<std::size_t, std::size_t> visible{0, mapping.empty() ? 0 : mapping.size() - 1};
         if (lines && !lines->empty()) {
             auto first = std::ranges::lower_bound(*lines, viewport.top - origin.y, {},

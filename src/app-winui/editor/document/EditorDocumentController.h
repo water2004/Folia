@@ -67,7 +67,6 @@ namespace winrt::Folia
         void ReloadDocument();
         void AcceptExternalReload();
         void KeepLocalVersion();
-        void ExportPdf();
         void CancelOperation();
         void InsertImage();
         void OpenLink(std::string href);
@@ -124,7 +123,6 @@ namespace winrt::Folia
             std::optional<folia::encoding::DocumentEncoding> encoding = std::nullopt);
         static winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmCloseAsync(
             std::shared_ptr<State> state, std::uint64_t generation);
-        static winrt::fire_and_forget ExportPdfAsync(std::shared_ptr<State> state, std::uint64_t generation);
         static winrt::fire_and_forget InsertImageAsync(std::shared_ptr<State> state, std::uint64_t generation);
         static winrt::fire_and_forget OpenLinkAsync(std::shared_ptr<State> state, std::uint64_t generation, std::string href);
         static winrt::Windows::Foundation::IAsyncOperation<bool> PasteClipboardAsync(

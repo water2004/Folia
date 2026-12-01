@@ -540,6 +540,10 @@
         </Grid>
         <ContentControl x:Name="SettingsViewHost" Visibility="Collapsed" Background="Transparent"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <ContentControl x:Name="LeftPrintHost" Visibility="Collapsed"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <ContentControl x:Name="RightPrintHost" Grid.Column="2" Visibility="Collapsed"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         <ScrollViewer x:Name="WorkspaceNotifications" Canvas.ZIndex="3"
                       HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12" MaxWidth="420"
                       HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"

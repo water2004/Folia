@@ -33,7 +33,7 @@ namespace winrt::Folia::implementation
 
         ExportPdfButton().Click(WindowEvent([this](auto const&, auto const&)
         {
-            documentController().ExportPdf();
+            OpenPrintTab();
         }));
 
         CancelOperationButton().Click(WindowEvent([this](auto const&, auto const&)

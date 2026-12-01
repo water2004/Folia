@@ -108,7 +108,7 @@ namespace
     {
         "document load resumes on UI after waiting for surface readiness"_test = []
         {
-            LoadingFixture fixture([](auto& value) { value.renderer.InitializeForPdf(); });
+            LoadingFixture fixture([](auto& value) { value.renderer.InitializeForPrint({}); });
             fixture.Open();
             expect(fixture.timerStarted);
             expect(fixture.changed);
@@ -128,7 +128,7 @@ namespace
 
         "plain document load resumes on UI after waiting for surface readiness"_test = []
         {
-            LoadingFixture fixture([](auto& value) { value.renderer.InitializeForPdf(); },
+            LoadingFixture fixture([](auto& value) { value.renderer.InitializeForPrint({}); },
                 "# Plain document\n\nNo formulas.\n");
             fixture.Open();
             expect(fixture.timerStarted);
@@ -139,7 +139,7 @@ namespace
         "document load with an already ready surface completes on UI"_test = []
         {
             LoadingFixture fixture;
-            fixture.renderer.InitializeForPdf();
+            fixture.renderer.InitializeForPrint({});
             fixture.Open();
             expect(fixture.changed);
             expect(fixture.session.HasFile());
@@ -150,7 +150,7 @@ namespace
             LoadingFixture fixture([](auto& value) { value.controller.CancelOperation(); });
             fixture.Open();
             expect(!fixture.changed);
-            fixture.renderer.InitializeForPdf();
+            fixture.renderer.InitializeForPrint({});
             fixture.finished = false;
             fixture.Open();
             expect(fixture.changed);

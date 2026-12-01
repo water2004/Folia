@@ -190,7 +190,7 @@ namespace
 
         // Publication checks stay with the test-only reader-resource path.
         EditorSurfaceRenderer publicationRenderer;
-        publicationRenderer.InitializeForPdf();
+        publicationRenderer.InitializeForPrint({});
         const auto publicationContext = publicationRenderer.CaptureMathPreparationContext();
         auto matching = EditorSurfaceRenderer::PrepareMath(frame, publicationContext, {}, {});
         WaitForIdleBounded(matching->math);
@@ -217,7 +217,7 @@ namespace
         auto const owner = initialFrame.renderModel.blocks.front().id;
 
         EditorSurfaceRenderer publicationRenderer;
-        publicationRenderer.InitializeForPdf();
+        publicationRenderer.InitializeForPrint({});
         auto context = publicationRenderer.CaptureMathPreparationContext();
         auto initial = EditorSurfaceRenderer::PrepareMath(initialFrame, context, {}, {});
         auto initialStats = initial->math.Snapshot();

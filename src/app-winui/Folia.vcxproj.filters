@@ -327,6 +327,9 @@
     <ClCompile Include="MainWindow.Agent.cpp">
       <Filter>Application Shell</Filter>
     </ClCompile>
+    <ClCompile Include="MainWindow.Print.cpp">
+      <Filter>Application Shell</Filter>
+    </ClCompile>
     <ClCompile Include="agent\ChatJournal.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>
@@ -921,7 +924,10 @@
     <ClCompile Include="..\platform\windows\completion\CompletionHttpTransport.cpp">
       <Filter>Platform Modules\Completion</Filter>
     </ClCompile>
-    <ClCompile Include="..\platform\windows\printing\PdfPrintJob.cpp">
+    <ClCompile Include="..\platform\windows\printing\PrintPage.cpp">
+      <Filter>Platform Modules\Printing</Filter>
+    </ClCompile>
+    <ClCompile Include="..\platform\windows\printing\PrintPdf.cpp">
       <Filter>Platform Modules\Printing</Filter>
     </ClCompile>
     <ClCompile Include="..\platform\windows\storage\WorkspaceFileOperations.cpp">
@@ -1074,7 +1080,10 @@
     <ClCompile Include="editor\document\EditorDocumentController.Reload.cpp">
       <Filter>Editor\Document</Filter>
     </ClCompile>
-    <ClCompile Include="export\EditorDocumentController.Pdf.cpp">
+    <ClCompile Include="export\EditorPrintWorker.cpp">
+      <Filter>Export</Filter>
+    </ClCompile>
+    <ClCompile Include="export\PrintView.cpp">
       <Filter>Export</Filter>
     </ClCompile>
     <ClCompile Include="workspace\EditorSidebarController.cpp">
@@ -1089,7 +1098,16 @@
     <ClCompile Include="editor\rendering\EditorSurfaceRenderer.Interaction.cpp">
       <Filter>Editor\Rendering</Filter>
     </ClCompile>
-    <ClCompile Include="export\EditorSurfaceRenderer.Pdf.cpp">
+    <ClCompile Include="export\EditorSurfaceRenderer.Print.cpp">
+      <Filter>Export</Filter>
+    </ClCompile>
+    <ClCompile Include="..\pdf\pdf.ixx">
+      <Filter>Export</Filter>
+    </ClCompile>
+    <ClCompile Include="..\pdf\writer.cpp">
+      <Filter>Export</Filter>
+    </ClCompile>
+    <ClCompile Include="..\pdf\pdfio_information.c">
       <Filter>Export</Filter>
     </ClCompile>
     <ClCompile Include="..\platform\windows\media\math\MathJaxRenderer.cpp">
@@ -1241,8 +1259,14 @@
     <ClInclude Include="completion\InlineCompletionController.h">
       <Filter>AI Completion</Filter>
     </ClInclude>
-    <ClInclude Include="..\platform\windows\printing\PdfPrintJob.h">
+    <ClInclude Include="..\platform\windows\printing\PrintPage.h">
       <Filter>Platform Modules\Printing</Filter>
+    </ClInclude>
+    <ClInclude Include="..\platform\windows\printing\PrintPdf.h">
+      <Filter>Platform Modules\Printing</Filter>
+    </ClInclude>
+    <ClInclude Include="..\pdf\pdfio_information.h">
+      <Filter>Export</Filter>
     </ClInclude>
     <ClInclude Include="..\platform\windows\storage\WorkspaceFileOperations.h">
       <Filter>Platform Modules\Storage</Filter>
@@ -1322,7 +1346,13 @@
     <ClInclude Include="editor\document\EditorDocumentControllerState.h">
       <Filter>Editor\Document</Filter>
     </ClInclude>
-    <ClInclude Include="export\EditorPdfExportTypes.h">
+    <ClInclude Include="export\EditorPrintSettings.h">
+      <Filter>Export</Filter>
+    </ClInclude>
+    <ClInclude Include="export\EditorPrintWorker.h">
+      <Filter>Export</Filter>
+    </ClInclude>
+    <ClInclude Include="export\PrintView.h">
       <Filter>Export</Filter>
     </ClInclude>
     <ClInclude Include="workspace\EditorSidebarController.h">

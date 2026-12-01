@@ -156,7 +156,7 @@ namespace winrt::Folia
     {
     }
 
-    EditorDocumentPreparationResult EditorDocumentPreparationPass::Prepare()
+    EditorDocumentPreparationResult EditorDocumentPreparationPass::Prepare(std::stop_token stop)
     {
         // A fragment can hold many source owners and wrapped lines. Preserve
         // the first visible source boundary and its screen Y, so reflow above
@@ -178,7 +178,7 @@ namespace winrt::Folia
             sourceAnchor = CaptureSourceScrollAnchor(anchor, anchorTop, scrollOffset, frame.renderModel);
         }
         cache.Reconcile(selection, documentWidth, themeRevision);
-        cache.EnsureGeometry();
+        cache.EnsureGeometry(stop);
         auto restoreAnchor = [&]
         {
             if (!anchorOwner || preparedDocument->blocks.empty()) return;

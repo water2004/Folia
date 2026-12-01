@@ -28,6 +28,7 @@
 
 - [原生数学架构](math/architecture.md)与 [验证要求](math/verification.md)
 - [原生 Mermaid 的架构、构建与验证](mermaid-cpp/README.md)
+- [打印预览与 PDF 写入契约](printing.md)
 
 ## 应用设置
 

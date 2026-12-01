@@ -105,8 +105,12 @@ function Compile([string]$Name, [string]$Source, [string]$Extra = '', [switch]$N
 $vsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installation = & $vsWhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $installation) { throw 'Visual Studio C++ tools not found.' }
-$reads = Get-Content (Join-Path $objects 'Folia.tlog/CL.read.1.tlog') -Raw
-$vcvarsName = if ($reads -match '\\HOSTX86\\X64\\') { 'vcvarsx86_amd64.bat' } else { 'vcvars64.bat' }
+$readSections = (Get-Content (Join-Path $objects 'Folia.tlog/CL.read.1.tlog') -Raw) -split '(?m)^\^'
+# Incremental builds can retain records from both host architectures.
+# Only the PCH creator determines which compiler can consume the PCH.
+$pchReads = $readSections | Where-Object { $_ -match '^[^\r\n]*\\PCH\.CPP\r?\n' } | Select-Object -Last 1
+$pchHost = [regex]::Match($pchReads, '(?i)\\(HOSTX64|HOSTX86)\\X64\\(?:\d+\\CLUI\.DLL|CL\.EXE)').Groups[1].Value
+$vcvarsName = if ($pchHost -eq 'HOSTX86') { 'vcvarsx86_amd64.bat' } else { 'vcvars64.bat' }
 $vcvars = Join-Path ($installation | Select-Object -First 1) "VC/Auxiliary/Build/$vcvarsName"
 # Import the compiler environment without rewriting any user shell settings.
 & $env:ComSpec /d /s /c "`"$vcvars`" >nul && set" | ForEach-Object {

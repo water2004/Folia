@@ -46,6 +46,7 @@ namespace winrt::Folia::implementation {
         if (document && workspaceDocuments.Find(id) == document) return true;
         if (document && document->kind == WorkspaceTabKind::Settings && workspaceDocuments.FindSettings()) return false;
         if (document && document->kind == WorkspaceTabKind::Chat && workspaceDocuments.FindChat(document->chatId)) return false;
+        if (document && document->kind == WorkspaceTabKind::Print && workspaceDocuments.FindPrint(document->printSource)) return false;
         return document && !workspaceDocuments.Find(id)
             && (document->path.empty() || !workspaceDocuments.Find(document->path));
     }
@@ -87,6 +88,7 @@ namespace winrt::Folia::implementation {
             tabItems.emplace(view, tab);
             if (document->editor) document->editor->themeRevision = 0;
             if (document->kind == WorkspaceTabKind::Chat) TakeChatPage(*source, document);
+            if (document->kind == WorkspaceTabKind::Print) TakePrintView(*source, id);
             ActivateView(view);
             if (transferPlaceholder && *transferPlaceholder != id) {
                 auto placeholder = workspaceDocuments.Find(*transferPlaceholder);

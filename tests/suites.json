@@ -13,6 +13,10 @@
       "description": "Incremental TeX syntax and bracket editing",
       "targets": ["FoliaMathEditorTests"]
     },
+    "pdf": {
+      "description": "Portable PDF writing, reusable vector glyphs and page resource contracts",
+      "targets": ["FoliaPdfTests"]
+    },
     "math": {
       "description": "Native MathJax, exact reference corpora and the SVG C ABI",
       "targets": ["FoliaMathTests", "FoliaMathSvgBridgeTests"]

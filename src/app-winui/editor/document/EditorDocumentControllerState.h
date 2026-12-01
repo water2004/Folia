@@ -6,19 +6,6 @@ import folia.platform.document_reload;
 
 namespace winrt::Folia
 {
-    namespace detail
-    {
-        struct PdfExportWork
-        {
-            std::stop_source stop;
-            std::atomic_bool done = false;
-            std::atomic_bool cancelled = false;
-            std::atomic_size_t completedPages = 0;
-            std::atomic_size_t totalPages = 0;
-            std::exception_ptr failure;
-        };
-    }
-
     struct EditorDocumentController::State
     {
         std::atomic_uint64_t generation = 1;
@@ -53,9 +40,5 @@ namespace winrt::Folia
         std::uint64_t documentSerial = 0;
         std::atomic_bool documentLoading = false;
         std::stop_source loadStop;
-        std::atomic_bool cancelRequested = false;
-        std::atomic_bool pdfExporting = false;
-        std::filesystem::path pdfOutputPath;
-        std::shared_ptr<detail::PdfExportWork> pdfWork;
     };
 }

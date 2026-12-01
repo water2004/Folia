@@ -16,7 +16,7 @@ namespace {
             auto selection = f.session.Selection();
             EditorSurfaceRenderer targetRenderer;
             EditorTextInputController targetInput;
-            targetRenderer.InitializeForPdf();
+            targetRenderer.InitializeForPrint({});
             std::size_t changes = 0;
             f.controller.SuspendPresentation();
             f.controller.RebindPresentation({targetRenderer, targetInput,
@@ -125,7 +125,7 @@ namespace {
             auto loading = f.controller.OpenFileAsync(target);
             Pump([&] { return f.controller.IsLoading(); });
             f.controller.SuspendPresentation();
-            f.renderer.InitializeForPdf();
+            f.renderer.InitializeForPrint({});
             f.controller.ResumePresentation(f.renderer, f.input);
             expect(!Await(loading));
             expect(f.session.TextUtf8() == "original");

@@ -65,6 +65,7 @@ namespace winrt::Folia::implementation {
     }
 
     void MainWindow::RegisterEditorGroups() {
+        RegisterPrintTabs();
         IconButton(SplitEditorButton(), WorkspaceIcon::SplitEditor, L"SplitEditor");
         IconButton(OtherDocumentMenu(), WorkspaceIcon::More, L"FileMenu");
         IconButton(OtherSourceMode(), WorkspaceIcon::Source, L"SourceMode");
@@ -138,7 +139,8 @@ namespace winrt::Folia::implementation {
     }
 
     void MainWindow::SplitEditor() {
-        if (closePending || closingDocument || relocatingFiles || SettingsActive() || editorGroups.IsSplit()) return;
+        if (closePending || closingDocument || relocatingFiles || SettingsActive()
+            || workspaceDocuments.Active()->kind == WorkspaceTabKind::Print || editorGroups.IsSplit()) return;
         SaveEditorView(presentedEditorView);
         std::uint64_t view{};
         if (workspaceDocuments.Active()->kind == WorkspaceTabKind::Chat) {
@@ -225,6 +227,7 @@ namespace winrt::Folia::implementation {
             ReleaseOtherGroupRenderer();
         }
         ApplyBarLayout();
+        UpdatePrintTabs();
         QueueOtherGroupRender();
     }
 
