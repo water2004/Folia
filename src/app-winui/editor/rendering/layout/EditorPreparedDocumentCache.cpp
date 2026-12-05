@@ -264,11 +264,11 @@ namespace winrt::Folia
                 }
                 if (preparedDocument->geometry.Initialized())
                 {
+                    const auto spacing = styleSheet.BlockSpacing(source);
                     preparedDocument->geometry.Update(index, {
-                        source.block_style.margin_top,
+                        spacing.marginTop,
                         prepared.height,
-                        source.block_style.margin_bottom
-                            + (source.source_mode || source.fragment_continues ? 0.0f : styleSheet.blockGap),
+                        spacing.marginBottom,
                     });
                 }
                 preparedDocument->RegisterStructuralOwners(index);
@@ -468,12 +468,8 @@ namespace winrt::Folia
                 blockPreparer.InitializeMetadata(prepared, block);
                 preparedDocument->RegisterStructuralOwners(index);
             }
-            entries.push_back({
-                block.block_style.margin_top,
-                prepared.height,
-                block.block_style.margin_bottom
-                    + (block.source_mode || block.fragment_continues ? 0.0f : styleSheet.blockGap),
-            });
+            const auto spacing = styleSheet.BlockSpacing(block);
+            entries.push_back({spacing.marginTop, prepared.height, spacing.marginBottom});
             if (prepared.embeddedRequested
                 && (prepared.containsMath
                     || prepared.containsImage

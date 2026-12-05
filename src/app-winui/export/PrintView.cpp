@@ -216,15 +216,20 @@ namespace winrt::Folia
         AddChoices(paper_, L"PrintPaper", {L"A4", L"Letter", L"A5"}, 0);
         AddChoices(orientation_, L"PrintOrientation", {Localize(L"PrintPortrait"), Localize(L"PrintLandscape")}, 0);
         NumberOptions(margin_, L"PrintMargin", 10, 35, settings_.marginMm);
-        NumberOptions(font_, L"PrintFont", 75, 160, settings_.text.font, 5);
-        NumberOptions(lineSpacing_, L"PrintLineSpacing", 60, 170, settings_.text.lineSpacing, 5);
         AddChoices(paragraphs_, L"PrintParagraphLayout",
             {Localize(L"PrintParagraphStandard"), Localize(L"PrintParagraphOptimal")}, 0);
         SettingRow(layout, L"PrintPaper", paper_);
         SettingRow(layout, L"PrintOrientation", orientation_);
         SettingRow(layout, L"PrintMargin", margin_);
-        SettingRow(layout, L"PrintFont", font_);
-        SettingRow(layout, L"PrintLineSpacing", lineSpacing_);
+        auto addTypography = [&](wchar_t const* label, NumberBox const& number, int TextLayoutOptions::* field) {
+            auto const& range = *std::ranges::find(textLayoutRanges, field, &TextLayoutRange::value);
+            NumberOptions(number, label, range.minimum, range.maximum, settings_.text.*field, textLayoutStep);
+            SettingRow(layout, label, number);
+        };
+        addTypography(L"PrintFont", font_, &TextLayoutOptions::font);
+        addTypography(L"PrintLineSpacing", lineSpacing_, &TextLayoutOptions::lineSpacing);
+        addTypography(L"PrintParagraphSpacing", paragraphSpacing_, &TextLayoutOptions::paragraphSpacing);
+        addTypography(L"PrintMathSpacing", mathSpacing_, &TextLayoutOptions::mathSpacing);
         SettingRow(layout, L"PrintParagraphLayout", paragraphs_);
         auto pages = Section(fields, L"PrintPageNumbers");
         AddChoices(numbering_, L"PrintNumberPosition", {Localize(L"PrintNoNumbers"), Localize(L"PrintLeft"),
@@ -305,7 +310,8 @@ namespace winrt::Folia
         });
         auto change = [weak](auto const&, auto const&) { if (auto self = weak.lock()) self->UpdateSettings(); };
         for (auto const& combo : {paper_, orientation_, paragraphs_, numbering_}) combo.SelectionChanged(change);
-        for (auto const& number : {margin_, font_, lineSpacing_, startNumber_}) number.ValueChanged(change);
+        for (auto const& number : {margin_, font_, lineSpacing_, paragraphSpacing_, mathSpacing_, startNumber_})
+            number.ValueChanged(change);
         for (auto const& field : {title_, subtitle_, author_}) field.TextChanged(change);
         cover_.Toggled(change);
         optionsButton_.Click([weak](auto const&, auto const&) {
@@ -411,6 +417,8 @@ namespace winrt::Folia
         value.marginMm = Number(margin_, value.marginMm);
         value.text.font = Number(font_, value.text.font);
         value.text.lineSpacing = Number(lineSpacing_, value.text.lineSpacing);
+        value.text.paragraphSpacing = Number(paragraphSpacing_, value.text.paragraphSpacing);
+        value.text.mathSpacing = Number(mathSpacing_, value.text.mathSpacing);
         value.paragraphs = paragraphs_.SelectedIndex() == 1
             ? folia::ParagraphLayout::Optimal : folia::ParagraphLayout::Standard;
         value.pageNumbers = static_cast<PrintPageNumbers>((std::max)(0, numbering_.SelectedIndex()));
@@ -601,7 +609,8 @@ namespace winrt::Folia
     {
         const bool busy = picking_ || saving_;
         for (auto const& control : {paper_.as<Control>(), orientation_.as<Control>(), paragraphs_.as<Control>(), margin_.as<Control>(),
-            font_.as<Control>(), lineSpacing_.as<Control>(), numbering_.as<Control>(), cover_.as<Control>(),
+            font_.as<Control>(), lineSpacing_.as<Control>(), paragraphSpacing_.as<Control>(), mathSpacing_.as<Control>(),
+            numbering_.as<Control>(), cover_.as<Control>(),
             title_.as<Control>(), subtitle_.as<Control>(), author_.as<Control>()})
             control.IsEnabled(!busy);
         startNumber_.IsEnabled(!busy && settings_.pageNumbers != PrintPageNumbers::None);

@@ -7,6 +7,7 @@
 #include <dwrite.h>
 
 import folia.core.theme;
+import folia.core.render_model;
 import folia.app.text_layout_options;
 
 namespace winrt::Folia
@@ -20,10 +21,17 @@ namespace winrt::Folia
         DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL;
     };
 
+    struct EditorBlockVerticalSpacing
+    {
+        float marginTop, marginBottom;
+        float paddingTop, paddingBottom;
+    };
+
     struct EditorStyleSheet
     {
         EditorFontStyle const* HeadingFont(std::uint8_t level) const;
         float HeadingSize(std::uint8_t level) const;
+        EditorBlockVerticalSpacing BlockSpacing(folia::RenderBlock const&) const;
 
         // Fixed SVG tile and external clearance, relative to the body size.
         struct MarkerStyle
@@ -69,6 +77,8 @@ namespace winrt::Folia
         float marginScale = 1.0f;
         float fontScale = 1.0f;
         float lineGapScale = 1.0f;
+        float paragraphSpacingScale = 1.0f;
+        float mathSpacingScale = 1.0f;
         float blockGap = 6.0f;
     };
 

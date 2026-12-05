@@ -27,8 +27,6 @@ namespace winrt::Folia::ui
         Change changed, bool compact, Adjustment adjustment)
         : changed_(std::move(changed))
     {
-        constexpr wchar_t const* labels[]{L"TextLayoutFont", L"TextLayoutLineSpacing", L"TextLayoutMargin"};
-        constexpr wchar_t const* names[]{L"TextLayoutFontSlider", L"TextLayoutLineSpacingSlider", L"TextLayoutMarginSlider"};
         panel_.Spacing(compact ? 9 : 5);
         panel_.UseLayoutRounding(true);
         if (compact) panel_.Width(272);
@@ -51,9 +49,9 @@ namespace winrt::Folia::ui
         for (std::size_t index = 0; index < sliders_.size(); ++index)
         {
             auto const& range = textLayoutRanges[index];
-            auto label = caption(Localize(labels[index]), L"TextLayoutLabelStyle");
+            auto label = caption(Localize(range.label), L"TextLayoutLabelStyle");
             auto const& slider = sliders_[index];
-            slider.Name(names[index]);
+            slider.Name(hstring{std::wstring(range.label) + L"Slider"});
             slider.Style(ResourceStyle(L"TextLayoutSliderStyle"));
             slider.Minimum(range.minimum);
             slider.Maximum(range.maximum);

@@ -387,6 +387,14 @@ namespace winrt::Folia
                 }
                 auto const& markerText = item.special().display_text.empty()
                     ? item.text : item.special().display_text;
+                auto isSpacing = item.special().marker_role == folia::MarkerRole::BlockSpacing;
+                auto height = item.special().block_spacing_height;
+                if (isSpacing)
+                {
+                    if (item.special().block_spacing_kind == folia::BlockSpacingKind::DisplayMath)
+                        height *= inlineStyle.sheet.mathSpacingScale;
+                    if (height <= 0.0f) continue;
+                }
                 auto displayStart = static_cast<std::uint32_t>(display.displayToSource.size());
                 AppendGeneratedText(
                     display,
@@ -396,14 +404,14 @@ namespace winrt::Folia
                     EditorDisplayPositionKind::BoundaryDecoration);
                 if (item.special().marker_role == folia::MarkerRole::Heading && !display.ranges.empty())
                     display.ranges.back().marker = true;
-                if (item.special().marker_role == folia::MarkerRole::BlockSpacing)
+                if (isSpacing)
                 {
                     auto objectOffset = markerText.find(U'\uFFFC');
                     if (objectOffset != std::u32string::npos)
                         display.blockSpacingOverlays.push_back({
                             displayStart + static_cast<std::uint32_t>(objectOffset),
                             static_cast<std::uint32_t>(markerText.size() - objectOffset),
-                            item.special().block_spacing_height});
+                            height});
                 }
                 if (item.special().marker_role == folia::MarkerRole::FootnoteLabel)
                 {

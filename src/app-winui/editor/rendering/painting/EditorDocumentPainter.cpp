@@ -522,8 +522,9 @@ namespace winrt::Folia
                             : (std::clamp)(contentAnchor->left, origin.x, documentRight);
                         if (standaloneRaw)
                         {
-                            top -= nested.block_style.padding_top;
-                            bottom += nested.block_style.padding_bottom;
+                            const auto spacing = styleSheet.BlockSpacing(nested);
+                            top -= spacing.paddingTop;
+                            bottom += spacing.paddingBottom;
                         }
                         if (nested.kind == folia::RenderBlockKind::Math)
                         {

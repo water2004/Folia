@@ -124,11 +124,10 @@ namespace winrt::Folia
             auto flowContainer = !block.inline_items.empty()
                 && (block.kind == folia::RenderBlockKind::Quote
                     || block.kind == folia::RenderBlockKind::Callout);
-            auto paddingTop = flowContainer ? 0.0f : block.block_style.padding_top;
             auto paddingLeft = flowContainer ? 0.0f : block.block_style.padding_left;
             auto paddingRight = flowContainer ? 0.0f : block.block_style.padding_right;
             auto contentWidth = (std::max)(1.0f, documentWidth - paddingLeft - paddingRight);
-            auto origin = D2D1::Point2F(documentLeft + paddingLeft, top + paddingTop);
+            auto origin = D2D1::Point2F(documentLeft + paddingLeft, top + content.textTop);
             auto rect = D2D1::RectF(documentLeft, top, documentRight, bottom);
 
             if (sourceGutterWidth > 0.0f

@@ -80,6 +80,8 @@ enum class MarkerRole {
     BlockSpacing,
 };
 
+enum class BlockSpacingKind : std::uint8_t { Fixed, DisplayMath };
+
 struct MathDiagnostic {
     enum class Sev { Info, Warning, Error };
     Sev severity = Sev::Info;
@@ -265,6 +267,7 @@ struct InlineRenderSemanticPayload {
 struct InlineRenderPayload {
     SyntaxMarker syntax_marker = SyntaxMarker::None;
     float block_spacing_height = 0.0f;
+    BlockSpacingKind block_spacing_kind = BlockSpacingKind::Fixed;
     std::u32string display_text;         // generated/normalized visual spelling
     std::optional<NodeId> marker_owner;
     // The owning CST construct, not a second editing coordinate.

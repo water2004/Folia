@@ -8,6 +8,8 @@ export namespace winrt::Folia
         int font = 100;
         int lineSpacing = 100;
         int margin = 100;
+        int paragraphSpacing = 100;
+        int mathSpacing = 100;
 
         bool operator==(TextLayoutOptions const&) const = default;
     };
@@ -26,13 +28,17 @@ export namespace winrt::Folia
     {
         int TextLayoutOptions::* value;
         int minimum, maximum;
+        wchar_t const* label;
+        wchar_t const* settingsKey;
     };
 
     inline constexpr int textLayoutStep = 5;
     inline constexpr std::array textLayoutRanges{
-        TextLayoutRange{&TextLayoutOptions::font, 75, 160},
-        TextLayoutRange{&TextLayoutOptions::lineSpacing, 60, 170},
-        TextLayoutRange{&TextLayoutOptions::margin, 0, 200},
+        TextLayoutRange{&TextLayoutOptions::font, 75, 160, L"TextLayoutFont", L"fontPercent"},
+        TextLayoutRange{&TextLayoutOptions::lineSpacing, 60, 170, L"TextLayoutLineSpacing", L"lineSpacingPercent"},
+        TextLayoutRange{&TextLayoutOptions::paragraphSpacing, 0, 200, L"TextLayoutParagraphSpacing", L"paragraphSpacingPercent"},
+        TextLayoutRange{&TextLayoutOptions::mathSpacing, 0, 200, L"TextLayoutMathSpacing", L"mathSpacingPercent"},
+        TextLayoutRange{&TextLayoutOptions::margin, 0, 200, L"TextLayoutMargin", L"marginPercent"},
     };
 
     inline int TextLayoutPercent(double value, TextLayoutRange const& range)

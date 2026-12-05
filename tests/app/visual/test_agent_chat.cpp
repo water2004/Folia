@@ -169,9 +169,12 @@ namespace {
             flyout.ShowAt(reader);
             auto font = findSlider(flyout.Content(), L"TextLayoutFontSlider");
             auto leading = findSlider(flyout.Content(), L"TextLayoutLineSpacingSlider");
+            auto paragraphSpacing = findSlider(flyout.Content(), L"TextLayoutParagraphSpacingSlider");
+            auto mathSpacing = findSlider(flyout.Content(), L"TextLayoutMathSpacingSlider");
             auto margin = findSlider(flyout.Content(), L"TextLayoutMarginSlider");
             Pump([&] { return flyout.IsOpen() && font.IsLoaded() && font.ActualWidth() >= 250; });
             expect(font.Value() == 100.0 && leading.Value() == 100.0 && margin.Value() == 100.0);
+            expect(paragraphSpacing.Value() == 100.0 && mathSpacing.Value() == 100.0);
             auto thumb = Find<Primitives::Thumb>(font, [](auto const& item) { return item.Name() == L"HorizontalThumb"; });
             if (!expect(static_cast<bool>(thumb))) return;
             Capture(window, "text-layout-reading-default.png");
@@ -191,7 +194,10 @@ namespace {
             }
             leading.Value(140);
             margin.Value(150);
-            TextLayoutOptions const reading{160, 140, 150};
+            paragraphSpacing.Value(65);
+            mathSpacing.Value(45);
+            TextLayoutOptions const reading{.font = 160, .lineSpacing = 140, .margin = 150,
+                .paragraphSpacing = 65, .mathSpacing = 45};
             Pump([&] { return Access::ReadingLayout(shell) == reading; });
             expect(Access::Layouts(shell).chat == TextLayoutOptions{});
             Capture(window, "text-layout-reading.png");
@@ -207,7 +213,8 @@ namespace {
             chat::AppendEntry(conversation.id, {folia::ai::MessageRole::User, "A readable question"});
             chat::AppendEntry(conversation.id, {folia::ai::MessageRole::Assistant,
                 "## A readable reply\n\nThe typography controls adjust this Markdown reply and the question independently of the reading pane. "
-                "The same values are available in Settings. A longer paragraph makes the new line spacing easy to see."});
+                "The same values are available in Settings. A longer paragraph makes the new line spacing easy to see."
+                "\n\n\\[\na^2+b^2=c^2\n\\]\n\nThe equation has its own spacing."});
             Access::Open(shell, conversation.id);
             auto host = Access::Host(shell);
             Button chatButton{nullptr};
@@ -253,8 +260,13 @@ namespace {
             });
             expect(findSlider(settingsReading, L"TextLayoutFontSlider").Value() == 160.0);
             expect(findSlider(settingsChat, L"TextLayoutFontSlider").Value() == 140.0);
+            expect(findSlider(settingsReading, L"TextLayoutParagraphSpacingSlider").Value() == 65.0);
+            expect(findSlider(settingsReading, L"TextLayoutMathSpacingSlider").Value() == 45.0);
             findSlider(settingsChat, L"TextLayoutLineSpacingSlider").Value(155);
-            TextLayoutOptions const chatLayout{140, 155, 125};
+            findSlider(settingsChat, L"TextLayoutParagraphSpacingSlider").Value(155);
+            findSlider(settingsChat, L"TextLayoutMathSpacingSlider").Value(135);
+            TextLayoutOptions const chatLayout{.font = 140, .lineSpacing = 155, .margin = 125,
+                .paragraphSpacing = 155, .mathSpacing = 135};
             Pump([&] { return LoadAppSettings().settings.textLayouts == TextLayoutProfiles{reading, chatLayout}; });
             Capture(window, "text-layout-settings.png");
             auto reopened = winrt::Folia::implementation::App::Current()->CreateMainWindow();
@@ -274,6 +286,8 @@ namespace {
                 return chatFlyout.IsOpen() && presenter && presenter.IsLoaded();
             });
             expect(findSlider(chatFlyout.Content(), L"TextLayoutLineSpacingSlider").Value() == 155.0);
+            expect(findSlider(chatFlyout.Content(), L"TextLayoutParagraphSpacingSlider").Value() == 155.0);
+            expect(findSlider(chatFlyout.Content(), L"TextLayoutMathSpacingSlider").Value() == 135.0);
             auto background = presenter.Background().try_as<Media::SolidColorBrush>();
             auto const& dark = Access::Theme(shell).colors;
             const winrt::Windows::UI::Color darkSurface{255, dark.shell_layer_bg.r, dark.shell_layer_bg.g, dark.shell_layer_bg.b};

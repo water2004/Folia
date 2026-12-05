@@ -498,7 +498,7 @@ struct Builder {
 
     void append_flow_spacing(
         std::vector<InlineRenderItem>& out, NodeId owner,
-        std::size_t offset, float height, bool before) {
+        std::size_t offset, float height, BlockSpacingKind kind, bool before) {
         if (height <= 0.0f) return;
         InlineRenderItem space;
         space.kind = InlineRenderItem::Kind::Marker;
@@ -510,6 +510,7 @@ struct Builder {
             ? TextAffinity::Downstream : TextAffinity::Upstream;
         payload.display_text = before ? U"\uFFFC\n" : U"\n\uFFFC";
         payload.block_spacing_height = height;
+        payload.block_spacing_kind = kind;
         out.push_back(std::move(space));
     }
 
@@ -674,12 +675,13 @@ struct Builder {
         }
 
         auto rendered = build_block(block);
-        const auto spaced = block.kind == BlockKind::CodeBlock
-            || block.kind == BlockKind::MathBlock;
+        const auto display_math = block.kind == BlockKind::MathBlock;
+        const auto spaced = block.kind == BlockKind::CodeBlock || display_math;
+        const auto spacing_kind = display_math ? BlockSpacingKind::DisplayMath : BlockSpacingKind::Fixed;
         if (spaced && rendered.block_style.padding_top > 0.0f) {
             if (emitted_columns > 0) append_block_break(out, owner, 0);
             append_flow_spacing(out, owner, block_source_editable_range(block.block_source).start,
-                rendered.block_style.padding_top, true);
+                rendered.block_style.padding_top, spacing_kind, true);
             emitted_columns = 0;
         }
         switch (block.kind) {
@@ -759,7 +761,7 @@ struct Builder {
         }
         if (spaced) {
             append_flow_spacing(out, owner, block_source_editable_range(block.block_source).end,
-                rendered.block_style.padding_bottom, false);
+                rendered.block_style.padding_bottom, spacing_kind, false);
         }
         rendered.flow_local_indent_columns = context.indent_columns -
             (std::min)(context.indent_columns, parent_indent_columns);

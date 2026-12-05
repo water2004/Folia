@@ -23,6 +23,19 @@ namespace
         return directory;
     }
 
+    folia::platform::PrintPage RecordFirstPrintPage(
+        EditorSurfaceRenderer& renderer, winrt::Folia::detail::EditorRenderFrame const& frame)
+    {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!renderer.PreparePrintPage(frame, 0))
+        {
+            if (std::chrono::steady_clock::now() > deadline)
+                throw std::runtime_error("Print page remained unprepared");
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return renderer.RecordPrintPage(frame, 0);
+    }
+
     suite readingLayout = [] {
         "read-only navigation and search use the rendered document from source mode"_test = [] {
             EditorSession session;
@@ -113,14 +126,7 @@ namespace
                 EditorSurfaceRenderer renderer;
                 renderer.SetTheme(folia::default_theme_profile(folia::Theme::Light));
                 renderer.InitializeForPrint(settings);
-                auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                while (!renderer.PreparePrintPage(frame, 0))
-                {
-                    if (std::chrono::steady_clock::now() > deadline)
-                        throw std::runtime_error("Print page remained unprepared");
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                }
-                auto page = renderer.RecordPrintPage(frame, 0);
+                auto page = RecordFirstPrintPage(renderer, frame);
                 expect(page.links.size() == 1_u);
                 auto name = mode == folia::ParagraphLayout::Optimal ? "optimal.pdf" : "standard.pdf";
                 std::ofstream output(directory / name, std::ios::binary);
@@ -132,6 +138,27 @@ namespace
                 expect(bool(output));
             }
             expect(bool(session.Text() == text));
+        };
+
+        "print spacing changes heading positions through the shared layout"_test = [] {
+            EditorSession session;
+            session.SetText(L"# First heading\n\nA paragraph before the formula.\n\n\\[\nx^2+y^2\n\\]\n\n# Second heading");
+            auto model = session.BuildPublicationRenderModel();
+            winrt::Folia::detail::EditorRenderFrame frame{model, {}, {}, {}};
+            frame.readOnlyPresentation = true;
+            auto measure = [&](TextLayoutOptions const& text) {
+                EditorPrintSettings settings;
+                settings.text = text;
+                EditorSurfaceRenderer renderer;
+                renderer.SetTheme(folia::default_theme_profile(folia::Theme::Light));
+                renderer.InitializeForPrint(settings);
+                auto page = RecordFirstPrintPage(renderer, frame);
+                expect(fatal(page.bookmarks.size() == 2_u));
+                return page.bookmarks[1].top - page.bookmarks[0].top;
+            };
+            auto normal = measure({});
+            expect(measure({.paragraphSpacing = 50}) < normal);
+            expect(measure({.mathSpacing = 50}) < normal);
         };
     };
 }

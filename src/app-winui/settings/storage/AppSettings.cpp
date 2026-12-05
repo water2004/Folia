@@ -46,8 +46,6 @@ namespace
             winrt::throw_last_error();
     }
 
-    constexpr wchar_t const* textLayoutKeys[]{L"fontPercent", L"lineSpacingPercent", L"marginPercent"};
-
     winrt::Folia::TextLayoutOptions ReadTextLayout(JsonObject const& root, wchar_t const* key)
     {
         using namespace winrt::Folia;
@@ -55,9 +53,8 @@ namespace
         auto profile = root.TryLookup(key);
         if (!profile || profile.ValueType() != JsonValueType::Object) return result;
         auto object = profile.GetObject();
-        for (std::size_t index = 0; index < textLayoutRanges.size(); ++index) {
-            auto value = object.TryLookup(textLayoutKeys[index]);
-            auto const& range = textLayoutRanges[index];
+        for (auto const& range : textLayoutRanges) {
+            auto value = object.TryLookup(range.settingsKey);
             if (value && value.ValueType() == JsonValueType::Number)
                 result.*range.value = TextLayoutPercent(value.GetNumber(), range);
         }
@@ -69,8 +66,8 @@ namespace
         using namespace winrt::Folia;
         auto serialize = [](TextLayoutOptions const& options) {
             JsonObject object;
-            for (std::size_t index = 0; index < textLayoutRanges.size(); ++index)
-                object.Insert(textLayoutKeys[index], JsonValue::CreateNumberValue(options.*textLayoutRanges[index].value));
+            for (auto const& range : textLayoutRanges)
+                object.Insert(range.settingsKey, JsonValue::CreateNumberValue(options.*range.value));
             return object;
         };
         JsonObject profiles;

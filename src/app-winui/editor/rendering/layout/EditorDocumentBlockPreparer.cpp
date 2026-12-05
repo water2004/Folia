@@ -488,8 +488,9 @@ namespace winrt::Folia
         auto flowContainer = !block.inline_items.empty()
             && (block.kind == folia::RenderBlockKind::Quote
                 || block.kind == folia::RenderBlockKind::Callout);
-        auto paddingTop = flowContainer ? 0.0f : block.block_style.padding_top;
-        auto paddingBottom = flowContainer ? 0.0f : block.block_style.padding_bottom;
+        const auto spacing = styleSheet.BlockSpacing(block);
+        auto paddingTop = flowContainer ? 0.0f : spacing.paddingTop;
+        auto paddingBottom = flowContainer ? 0.0f : spacing.paddingBottom;
         auto contentWidth = EditorBlockContentWidth(block, documentWidth);
         visual.textTop = paddingTop;
         visual.display = BuildDisplay(

@@ -243,6 +243,82 @@ namespace {
             checkGap(base, measure(compactLooser), true);
             checkGap(base, measure(compactTighter), false);
         };
+
+        "text layout adjusts paragraph and display equation spacing independently"_test = [] {
+            EditorSession session;
+            session.SetText(L"First paragraph with $a^2$ and enough words to wrap onto several lines.\n\n"
+                L"Second paragraph.\n\n\\[\nx^2 + y^2\n\\]\n\nLast paragraph.");
+            auto frame = session.RenderFrame();
+            frame.selection = {};
+            auto const& blocks = frame.renderModel.blocks;
+            auto math = static_cast<std::size_t>(std::ranges::find(blocks, folia::RenderBlockKind::Math,
+                &folia::RenderBlock::kind) - blocks.begin());
+            expect(fatal(math > 0 && math + 1 < blocks.size()));
+
+            struct Measurement {
+                float paragraphHeight, paragraphGap, mathBefore, mathAfter, mathPadding, mathContentHeight;
+            };
+            auto measure = [&](TextLayoutOptions const& options) {
+                MeasurementFixture fixture(255, options);
+                Measurement result{};
+                fixture.WithPreparer(frame, [&](auto& preparer, auto& images, float width) {
+                    EditorPreparedDocumentCache cache(frame, fixture.sheet, images, preparer, fixture.document);
+                    cache.Reconcile(frame.selection, width, 1);
+                    cache.EnsureGeometry();
+                    auto const& geometry = fixture.document->geometry;
+                    auto prepared = preparer.Prepare(blocks[math], false, false);
+                    result = {geometry.At(0).bottom - geometry.At(0).top,
+                        geometry.At(1).top - geometry.At(0).bottom,
+                        geometry.At(math).top - geometry.At(math - 1).bottom,
+                        geometry.At(math + 1).top - geometry.At(math).bottom,
+                        prepared.Visuals().textTop, prepared.Visuals().textHeight};
+                });
+                return result;
+            };
+
+            auto normal = measure({});
+            auto tightParagraphs = measure({.paragraphSpacing = 0});
+            auto tightMath = measure({.mathSpacing = 50});
+            auto equal = [](float a, float b) { return std::abs(a - b) < 0.05f; };
+            expect(normal.paragraphGap > 0.0f);
+            expect(equal(tightParagraphs.paragraphGap, 0.0f));
+            expect(equal(tightParagraphs.paragraphHeight, normal.paragraphHeight));
+            expect(equal(tightParagraphs.mathPadding, normal.mathPadding));
+            expect(equal(tightParagraphs.mathAfter, normal.mathAfter));
+            expect(equal(tightMath.paragraphGap, normal.paragraphGap));
+            expect(equal(tightMath.paragraphHeight, normal.paragraphHeight));
+            expect(tightMath.mathBefore < normal.mathBefore);
+            expect(equal(tightMath.mathAfter, normal.mathAfter * 0.5f));
+            expect(equal(tightMath.mathPadding, normal.mathPadding * 0.5f));
+            expect(equal(tightMath.mathContentHeight, normal.mathContentHeight));
+        };
+
+        "text layout adjusts nested display equation spacing without changing code padding"_test = [] {
+            auto theme = folia::default_theme_profile();
+            theme.layout.math_padding_vertical = 14;
+            theme.layout.code_padding_vertical = 9;
+            EditorSession session;
+            session.SetTheme(theme);
+            session.SetText(L"> A quotation\n>\n> $$\n> x^2\n> $$\n>\n> ```\n> code\n> ```");
+            auto frame = session.RenderFrame();
+            frame.selection = {};
+            expect(fatal(frame.renderModel.blocks.front().kind == folia::RenderBlockKind::Quote));
+
+            auto heights = [&](int percent) {
+                MeasurementFixture fixture(600, {.mathSpacing = percent}, theme);
+                std::vector<float> result;
+                fixture.WithPreparer(frame, [&](auto& preparer, auto&, float) {
+                    auto block = preparer.Prepare(frame.renderModel.blocks.front(), false, false);
+                    for (auto const& spacer : block.Visuals().display.blockSpacingOverlays)
+                        result.push_back(spacer.height);
+                });
+                return result;
+            };
+            expect(heights(100) == std::vector<float>{14, 14, 9, 9});
+            expect(heights(50) == std::vector<float>{7, 7, 9, 9});
+            expect(heights(0) == std::vector<float>{9, 9});
+        };
+
         "markdown image uses the available width and configured limit at its intrinsic ratio"_test = [] {
             MeasurementFixture fixture;
             std::wstring baseDirectory;

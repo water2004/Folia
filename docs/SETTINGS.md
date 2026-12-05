@@ -19,6 +19,17 @@ reading material.
 just below the tabs on hover or keyboard focus. The tabs remain visible and
 hovering over the tools does not resize the document.
 
+## Text layout
+
+The document and chat toolbars open their own text layout controls. Both
+profiles are also available in **Settings → Text layout**. Paragraph spacing
+adjusts the space after prose blocks, and display equation spacing adjusts the
+space above and below standalone formulas. Both use the theme's spacing at
+100%. Blank lines in the Markdown keep their own height.
+
+Print Preview starts with the document profile. Its page layout controls set
+paragraph and equation spacing for that print tab.
+
 ## Math rendering
 
 Formulas use native `folia::math` and render automatically.
@@ -62,6 +73,8 @@ and explicit caching are independent prediction settings. See
 ## Persistence
 
 Settings use schema version 6 and are saved atomically to `Assets/settings.json`.
+The `reading` and `chat` profiles under `textLayout` each default to 100% for
+`paragraphSpacingPercent` and `mathSpacingPercent` when those fields are missing.
 
 ```json
 {

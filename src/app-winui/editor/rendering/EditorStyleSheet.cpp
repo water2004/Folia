@@ -47,6 +47,20 @@ namespace winrt::Folia
         return level == 4 ? body.size * 1.15f : body.size;
     }
 
+    EditorBlockVerticalSpacing EditorStyleSheet::BlockSpacing(folia::RenderBlock const& block) const
+    {
+        using Kind = folia::RenderBlockKind;
+        const auto& style = block.block_style;
+        const bool math = !block.source_mode && block.kind == Kind::Math;
+        const bool paragraph = !block.source_mode && block.text_heading_level == 0
+            && (block.kind == Kind::Text || block.kind == Kind::Blank);
+        const auto marginScale = math ? mathSpacingScale : paragraph ? paragraphSpacingScale : 1.0f;
+        const auto paddingScale = math ? mathSpacingScale : 1.0f;
+        const auto gap = block.source_mode || block.fragment_continues ? 0.0f : blockGap;
+        return {style.margin_top * marginScale, (style.margin_bottom + gap) * marginScale,
+            style.padding_top * paddingScale, style.padding_bottom * paddingScale};
+    }
+
     EditorStyleSheet CreateEditorStyleSheet(folia::ThemeProfile const& theme, TextLayoutOptions const& options)
     {
         EditorStyleSheet sheet;
@@ -55,6 +69,8 @@ namespace winrt::Folia
         sheet.marker.gapEm = sheet.markerAssets->gap_em;
         sheet.fontScale = options.font / 100.0f;
         sheet.lineGapScale = options.lineSpacing / 100.0f;
+        sheet.paragraphSpacingScale = options.paragraphSpacing / 100.0f;
+        sheet.mathSpacingScale = options.mathSpacing / 100.0f;
         auto font = [&](folia::ThemeFont const& value) {
             return ConvertFont(value, sheet.fontScale);
         };
