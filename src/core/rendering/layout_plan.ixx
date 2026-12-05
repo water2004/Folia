@@ -45,6 +45,9 @@ struct PrintBlockExtent {
     // Store the remaining group length so pagination reaches its exact bottom
     // in O(1), without rescanning the remainder of a long list on every page.
     std::size_t following_fragments = 0;
+    // Set on the last fragment of a heading or other block that belongs
+    // with the following block when the combined content fits on a page.
+    bool keep_with_next = false;
 };
 
 struct PrintPageSlice {
@@ -113,9 +116,26 @@ inline PrintPageStep plan_next_print_page(
         extent.top = (std::max)(document_top, extent.top);
         extent.bottom = (std::max)(extent.top, extent.bottom);
         if (extent.bottom > limit + epsilon) break;
-        page_bottom = (std::max)(page_bottom, extent.bottom);
+        auto last = group_end(cursor);
+        auto kept_last = last;
+        auto kept_bottom = extent.bottom;
+        // A heading may move to a fresh page after preceding content. At
+        // the top of a page, only keep a group that fits the current page.
+        auto keep_limit = fitted ? extent.top + page_extent : limit;
+        while (remaining[kept_last].keep_with_next && kept_last + 1 < remaining.size()) {
+            auto following = group_extent(kept_last + 1);
+            if (!valid(following) || following.bottom > keep_limit + epsilon) {
+                kept_last = last;
+                kept_bottom = extent.bottom;
+                break;
+            }
+            kept_bottom = (std::max)(kept_bottom, following.bottom);
+            kept_last = group_end(kept_last + 1);
+        }
+        if (kept_bottom > limit + epsilon) break;
+        page_bottom = (std::max)(page_bottom, kept_bottom);
         fitted = true;
-        cursor = group_end(cursor) + 1;
+        cursor = kept_last + 1;
     }
 
     if (fitted) {
@@ -168,7 +188,7 @@ inline std::vector<PrintPageSlice> plan_print_pages(
     blocks.reserve(input.size());
     for (std::size_t index = 0; index < input.size();) {
         auto last = index + (std::min)(input[index].following_fragments, input.size() - index - 1);
-        PrintBlockExtent extent{input[index].top, input[last].bottom};
+        PrintBlockExtent extent{input[index].top, input[last].bottom, 0, input[last].keep_with_next};
         index = last + 1;
         if (!std::isfinite(extent.top) || !std::isfinite(extent.bottom)) continue;
         extent.top = (std::max)(document_top, extent.top);
@@ -192,30 +212,12 @@ inline std::vector<PrintPageSlice> plan_print_pages(
         while (index < blocks.size() && blocks[index].bottom <= page_top + epsilon) ++index;
         if (index >= blocks.size()) break;
 
-        auto first = index;
-        auto limit = page_top + page_extent;
-        auto page_bottom = page_top;
-        while (index < blocks.size() && blocks[index].bottom <= limit + epsilon) {
-            page_bottom = (std::max)(page_bottom, blocks[index].bottom);
-            ++index;
-        }
-
-        if (index != first) {
-            pages.push_back({page_top, page_bottom});
-            if (index < blocks.size()) page_top = (std::max)(page_bottom, blocks[index].top);
-            continue;
-        }
-
-        // The first remaining block crosses the page limit. Preserve progress
-        // even for malformed/zero-height input and continue within that block.
-        page_bottom = (std::min)(limit, blocks[index].bottom);
-        if (page_bottom <= page_top + epsilon) page_bottom = page_top + page_extent;
-        pages.push_back({page_top, page_bottom});
-        page_top = page_bottom;
-        if (page_top >= blocks[index].bottom - epsilon) {
-            ++index;
-            if (index < blocks.size()) page_top = (std::max)(page_top, blocks[index].top);
-        }
+        auto step = plan_next_print_page(std::span<const PrintBlockExtent>(blocks).subspan(index),
+            page_top, document_bottom, page_extent);
+        pages.push_back(step.slice);
+        if (!step.has_more) break;
+        index += step.consumed_blocks;
+        page_top = step.next_source_top;
     }
 
     if (pages.empty()) pages.push_back({document_top, document_bottom});

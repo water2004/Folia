@@ -6,6 +6,43 @@ import std;
 
 namespace folia::platform
 {
+    std::shared_ptr<const PrintBitmapSource> CapturePrintBitmapSource(
+        IWICBitmapDecoder& decoder, IWICBitmapFrameDecode& frame, IWICStream* stream,
+        std::shared_ptr<const std::vector<std::uint8_t>> encoded, std::size_t decodedBytes)
+    {
+        auto source = std::make_shared<PrintBitmapSource>();
+        GUID container{}, format{};
+        if (FAILED(decoder.GetContainerFormat(&container)) || container != GUID_ContainerFormatJpeg
+            || FAILED(frame.GetPixelFormat(&format))
+            || (format != GUID_WICPixelFormat24bppBGR && format != GUID_WICPixelFormat8bppGray))
+            return source;
+
+        if (!encoded && stream)
+        {
+            STATSTG info{};
+            ULARGE_INTEGER position{};
+            if (FAILED(stream->Stat(&info, STATFLAG_NONAME)) || info.cbSize.QuadPart > decodedBytes
+                || info.cbSize.QuadPart > (std::numeric_limits<ULONG>::max)()
+                || FAILED(stream->Seek({}, STREAM_SEEK_CUR, &position)))
+                return source;
+            auto bytes = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(info.cbSize.QuadPart));
+            if (FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return source;
+            ULONG read = 0;
+            auto status = stream->Read(bytes->data(), static_cast<ULONG>(bytes->size()), &read);
+            LARGE_INTEGER restore{};
+            restore.QuadPart = static_cast<LONGLONG>(position.QuadPart);
+            stream->Seek(restore, STREAM_SEEK_SET, nullptr);
+            if (SUCCEEDED(status) && read == bytes->size()) encoded = std::move(bytes);
+        }
+        if (encoded && encoded->size() >= 4 && encoded->size() <= decodedBytes
+            && (*encoded)[0] == 0xff && (*encoded)[1] == 0xd8)
+        {
+            source->jpeg = std::move(encoded);
+            source->grayscale = format == GUID_WICPixelFormat8bppGray;
+        }
+        return source;
+    }
+
     PrintPagePixels RasterizePrintPage(ID2D1DeviceContext& context, PrintPage const& page, float dpi)
     {
         if (!std::isfinite(dpi) || dpi <= 0 || page.size.width <= 0 || page.size.height <= 0)

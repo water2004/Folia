@@ -99,6 +99,32 @@ suite layout_plan_tests = [] {
     expect(fatal(bool((pages[2].source_bottom) == (1700.0f))));
 };
 
+"print keeps a heading and its first fitting block on the same page"_test = [] {
+    std::vector<PrintBlockExtent> blocks{
+        {0, 610}, {630, 662, 0, true}, {662, 675, 0, true}, {683, 955, 1}, {955, 981},
+    };
+    auto first = plan_next_print_page(blocks, 0, 981, 700);
+    expect(first.slice.source_bottom == 610.0f);
+    expect(first.consumed_blocks == 1_u);
+    expect(first.next_source_top == 630.0f);
+    auto pages = plan_print_pages(blocks, 0, 981, 700);
+    expect(fatal(pages.size() == 2_u));
+    expect(pages[1].source_top == 630.0f);
+    expect(pages[1].source_bottom == 981.0f);
+};
+
+"print does not split or repeatedly defer a heading before oversized content"_test = [] {
+    std::vector<PrintBlockExtent> blocks{{0, 610}, {630, 670, 0, true}, {690, 1510}};
+    auto first = plan_next_print_page(blocks, 0, 1510, 700);
+    expect(first.slice.source_bottom == 670.0f);
+    expect(first.consumed_blocks == 2_u);
+    expect(first.next_source_top == 690.0f);
+    auto pages = plan_print_pages(blocks, 0, 1510, 700);
+    expect(fatal(pages.size() == 3_u));
+    expect(pages[1].source_top == 690.0f);
+    expect(pages[2].source_bottom == 1510.0f);
+};
+
 "print_pages_handle_empty_and_invalid_layouts"_test = [] {
     std::vector<PrintBlockExtent> empty;
     auto emptyPages = plan_print_pages(empty, 0.0f, 120.0f, 700.0f);

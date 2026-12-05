@@ -6,6 +6,7 @@ namespace folia::platform
 {
     struct DecodedGifAnimation;
     struct GifInitialDecode;
+    struct PrintBitmapSource;
 }
 
 namespace winrt::Folia
@@ -19,6 +20,7 @@ namespace winrt::Folia
         {
             ::Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
             std::shared_ptr<folia::platform::DecodedGifAnimation> animation;
+            std::shared_ptr<const folia::platform::PrintBitmapSource> printSource;
             float width = 0.0f, height = 0.0f;
             std::size_t bytes = 0;
         };
@@ -31,6 +33,7 @@ namespace winrt::Folia
         void Attach(Microsoft::UI::Dispatching::DispatcherQueue const&, std::function<void()>);
         void Detach();
         void ClearDeviceResources();
+        void EnablePrintSources() noexcept { retainPrintSources = true; }
         bool HasPendingImages() const;
         std::uint64_t ResourceGeneration() const;
         std::optional<ImageDimensions> ProbeImageDimensions(
@@ -61,5 +64,6 @@ namespace winrt::Folia
         winrt::event_token animationRenderingToken{};
         std::optional<std::chrono::steady_clock::time_point> animationDeadline;
         bool animationPumpActive = false;
+        bool retainPrintSources = false;
     };
 }

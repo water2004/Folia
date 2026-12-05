@@ -95,6 +95,14 @@ namespace winrt::Folia
 
     struct EditorSurfaceRenderer::PrintLayout
     {
+        struct Heading
+        {
+            std::size_t block;
+            folia::TextPosition position;
+            std::uint32_t level;
+            std::string title;
+        };
+
         explicit PrintLayout(EditorPrintSettings value)
             : settings(std::move(value)), paper(PrintPaperDips(settings)),
               margin(std::clamp(settings.marginMm, 10, 35) * printDipPerMillimeter) {}
@@ -104,6 +112,7 @@ namespace winrt::Folia
         float margin;
         std::vector<folia::PrintBlockExtent> extents;
         std::vector<folia::PrintPageSlice> pages;
+        std::optional<std::vector<Heading>> headings;
         std::size_t nextBlock = 0;
         std::size_t estimate = 1;
         float nextTop = 0;
@@ -125,6 +134,7 @@ namespace winrt::Folia
             layout.paper.height - 2 * layout.margin - (layout.settings.pageNumbers == PrintPageNumbers::None ? 0 : 14));
         resources.EnsureFrameResources(styleSheet);
         renderCache.Attach(nullptr, {});
+        renderCache.images.EnablePrintSources();
     }
 
     std::size_t EditorSurfaceRenderer::PreparedPrintPages() const noexcept
@@ -163,6 +173,14 @@ namespace winrt::Folia
                     ? layout.extents[i + 1].following_fragments + 1 : 0;
                 layout.extents[i] = {placement.top, placement.bottom, following};
             }
+            bool keepWithNext = false;
+            for (std::size_t i = 0; i < layout.extents.size(); ++i)
+            {
+                auto const& block = frame.renderModel.blocks[i];
+                keepWithNext = block.text_heading_level != 0
+                    || (keepWithNext && block.kind == folia::RenderBlockKind::Blank);
+                layout.extents[i].keep_with_next = keepWithNext;
+            }
             layout.estimate = folia::plan_print_pages(layout.extents, 0, document.totalHeight,
                 resources.surfaceHeightDip).size() + (layout.settings.cover ? 1 : 0);
         }
@@ -192,7 +210,11 @@ namespace winrt::Folia
             document.layoutBlocks.erase(end);
             ready = false;
         }
-        if (end < geometry.Size()) synchronize(end);
+        if (end < geometry.Size())
+        {
+            synchronize(end);
+            synchronize(end + layout.extents[end].following_fragments);
+        }
         if (waitingForMath) mathJax.WaitForIdle(layoutPreparationStop);
         if (!ready) return false;
 
@@ -243,7 +265,7 @@ namespace winrt::Folia
         detail::EditorRenderFrame const& frame, std::size_t index)
     {
         if (layoutPreparationStop.stop_requested()) throw hresult_canceled();
-        auto const& layout = *printLayout;
+        auto& layout = *printLayout;
         auto const& settings = layout.settings;
         auto const margin = layout.margin;
         auto const size = layout.paper;
@@ -293,14 +315,48 @@ namespace winrt::Folia
                         }
                     }
                 };
+                auto captureBitmaps = [&](auto const& images) {
+                    for (auto const& draw : images)
+                    {
+                        if (!draw.image || !draw.image->printSource) continue;
+                        auto const& image = *draw.image;
+                        if (std::ranges::none_of(page.bitmaps, [&](auto const& existing) {
+                            return existing.bitmap.Get() == image.bitmap.Get();
+                        }))
+                            page.bitmaps.push_back({image.bitmap, image.printSource});
+                    }
+                };
                 auto const& geometry = preparedDocument->geometry;
-                for (auto i = geometry.FirstIntersecting(slice.source_top); i < geometry.Size(); ++i)
+                auto first = geometry.FirstIntersecting(slice.source_top);
+                auto end = first;
+                for (; end < geometry.Size(); ++end)
                 {
-                    if (geometry.At(i).top >= slice.source_bottom) break;
-                    auto const& block = frame.renderModel.blocks[i];
+                    if (geometry.At(end).top >= slice.source_bottom) break;
+                    auto const& block = frame.renderModel.blocks[end];
                     captureLinks(block.inline_items);
                     if (block.kind == folia::RenderBlockKind::Table)
                         for (auto const& cell : block.special().table_cells) captureLinks(cell);
+                    auto const& visuals = preparedDocument->blocks[end].Visuals();
+                    captureBitmaps(visuals.images);
+                    if (visuals.table)
+                        for (auto const& images : visuals.table->imageDraws) captureBitmaps(images);
+                }
+                if (!layout.headings)
+                {
+                    auto& headings = layout.headings.emplace();
+                    for (auto const* item : frame.renderModel.outline.flat_items())
+                        if (auto block = preparedDocument->FindOwnerBlock(item->position.container_id);
+                            block && !item->title_plain_text.empty())
+                            headings.push_back({*block, item->position, item->level, item->title_plain_text});
+                    std::ranges::stable_sort(headings, {}, &PrintLayout::Heading::block);
+                }
+                auto const& headings = *layout.headings;
+                for (auto heading = std::ranges::lower_bound(headings, first, {}, &PrintLayout::Heading::block);
+                    heading != headings.end() && heading->block < end; ++heading)
+                {
+                    if (auto bounds = CaretBounds(heading->position);
+                        bounds && bounds->top >= 0 && bounds->top < slice.height())
+                        page.bookmarks.push_back({heading->title, heading->level, margin + bounds->top});
                 }
                 context.PopAxisAlignedClip();
                 clipped = false;

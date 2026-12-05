@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "editor/rendering/media/EditorImageCache.h"
 #include "windows/media/images/EditorGifDecoder.h"
+#include "windows/printing/PrintPage.h"
 
 namespace winrt::Folia
 {
@@ -287,6 +288,13 @@ namespace winrt::Folia
                 || FAILED(stream->InitializeFromMemory(encodedBacking->data(), static_cast<DWORD>(encodedBacking->size())))) return fail();
             if (FAILED(resources.wicFactory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return fail();
         }
+        else if (retainPrintSources)
+        {
+            if (FAILED(resources.wicFactory->CreateStream(stream.GetAddressOf()))
+                || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_READ))
+                || FAILED(resources.wicFactory->CreateDecoderFromStream(stream.Get(), nullptr,
+                    WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return fail();
+        }
         else if (FAILED(resources.wicFactory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return fail();
         RasterImage image;
         if (auto decoded = folia::platform::DecodeGifAnimation(
@@ -330,7 +338,15 @@ namespace winrt::Folia
             image.width = static_cast<float>(width);
             image.height = static_cast<float>(height);
             image.bytes = static_cast<std::size_t>(pixels * 4);
+            if (retainPrintSources)
+            {
+                image.printSource = folia::platform::CapturePrintBitmapSource(*decoder.Get(), *frame.Get(),
+                    stream.Get(), encodedBacking, image.bytes);
+                if (image.printSource->jpeg) image.bytes += image.printSource->jpeg->size();
+            }
         }
+        if (retainPrintSources && !image.printSource)
+            image.printSource = std::make_shared<const folia::platform::PrintBitmapSource>();
 
         while (!rasterImageOrder.empty() && (rasterImages.size() >= 32 || rasterImageBytes + image.bytes > 64 * 1024 * 1024))
         {

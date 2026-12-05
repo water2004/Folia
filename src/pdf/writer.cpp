@@ -11,10 +11,13 @@ namespace folia::pdf
         std::string Number(double value)
         {
             if (!std::isfinite(value)) throw std::invalid_argument("Non-finite PDF coordinate");
-            auto text = std::format("{:.5f}", value);
-            text.erase(text.find_last_not_of('0') + 1);
-            if (text.back() == '.') text.pop_back();
-            return text;
+            std::array<char, std::numeric_limits<double>::max_exponent10 + 10> buffer;
+            auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+                value, std::chars_format::fixed, 5);
+            if (error != std::errc{}) throw std::range_error("Cannot encode PDF coordinate");
+            while (end[-1] == '0') --end;
+            if (end[-1] == '.') --end;
+            return std::string(buffer.data(), end);
         }
 
         std::string Coordinates(Point p) { return Number(p.x) + " " + Number(p.y); }
@@ -29,7 +32,7 @@ namespace folia::pdf
 
         std::string HexCode(std::size_t code) { return std::format("<{:02X}>", code); }
 
-        std::vector<unsigned char> InfoString(std::string_view utf8)
+        std::vector<unsigned char> TextString(std::string_view utf8)
         {
             std::vector<unsigned char> result{0xfe, 0xff};
             auto append = [&](unsigned value) {
@@ -40,19 +43,19 @@ namespace folia::pdf
             {
                 auto lead = static_cast<unsigned char>(utf8[offset++]);
                 if (lead < 0x80) { append(lead); continue; }
-                if (lead < 0xc2 || lead > 0xf4) throw std::invalid_argument("Invalid UTF-8 in PDF metadata");
+                if (lead < 0xc2 || lead > 0xf4) throw std::invalid_argument("Invalid UTF-8 in PDF text string");
                 auto count = lead < 0xe0 ? 1u : lead < 0xf0 ? 2u : 3u;
-                if (count > utf8.size() - offset) throw std::invalid_argument("Incomplete UTF-8 in PDF metadata");
+                if (count > utf8.size() - offset) throw std::invalid_argument("Incomplete UTF-8 in PDF text string");
                 unsigned codepoint = lead & (0x7f >> (count + 1));
                 for (unsigned i = 0; i < count; ++i)
                 {
                     auto c = static_cast<unsigned char>(utf8[offset++]);
-                    if ((c & 0xc0) != 0x80) throw std::invalid_argument("Invalid UTF-8 in PDF metadata");
+                    if ((c & 0xc0) != 0x80) throw std::invalid_argument("Invalid UTF-8 in PDF text string");
                     codepoint = (codepoint << 6) | (c & 0x3f);
                 }
                 auto minimum = count == 1 ? 0x80u : count == 2 ? 0x800u : 0x10000u;
                 if (codepoint < minimum || codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff))
-                    throw std::invalid_argument("Invalid Unicode scalar in PDF metadata");
+                    throw std::invalid_argument("Invalid Unicode scalar in PDF text string");
                 if (codepoint <= 0xffff) append(codepoint);
                 else
                 {
@@ -68,6 +71,46 @@ namespace folia::pdf
         {
             if (!std::isfinite(opacity) || opacity < 0 || opacity > 1)
                 throw std::invalid_argument("Invalid PDF opacity");
+        }
+
+        std::string StrokeOperators(StrokeStyle const& style)
+        {
+            std::string operators;
+            if (style.cap != LineCap::Butt)
+                operators += std::to_string(static_cast<int>(style.cap)) + " J\n";
+            if (style.join != LineJoin::Miter)
+                operators += std::to_string(static_cast<int>(style.join)) + " j\n";
+            else if (style.miter_limit != 10)
+            {
+                if (style.miter_limit < 1) throw std::invalid_argument("Invalid PDF miter limit");
+                operators += Number(style.miter_limit) + " M\n";
+            }
+            if (style.dashes.empty()) return operators;
+
+            operators += '[';
+            double period = 0;
+            for (auto length : style.dashes)
+            {
+                if (length < 0) throw std::invalid_argument("Negative PDF dash length");
+                if (operators.back() != '[') operators += ' ';
+                operators += Number(length);
+                period += length;
+            }
+            if (style.dashes.size() % 2) period *= 2;
+            if (!std::isfinite(period) || period <= 0 || !std::isfinite(style.dash_phase))
+                throw std::invalid_argument("Invalid PDF dash pattern");
+            auto phase = std::fmod(style.dash_phase, period);
+            if (phase < 0) phase += period;
+            operators += "] " + Number(phase) + " d\n";
+            return operators;
+        }
+
+        void ValidateImage(Image const& image)
+        {
+            auto pixels = std::uint64_t{image.width} * image.height;
+            if (!pixels || pixels > (std::numeric_limits<std::size_t>::max)() / 3 || pixels * 3 != image.rgb.size()
+                || (!image.alpha.empty() && pixels != image.alpha.size()))
+                throw std::invalid_argument("Invalid PDF image data");
         }
 
         Rect Union(Rect a, Rect b)
@@ -145,21 +188,23 @@ namespace folia::pdf
         if (!path.empty()) content_.emplace_back(Painting{Rgb(color) + " rg\n" + path.operators()
             + (rule == FillRule::Winding ? "f\n" : "f*\n"), color.alpha});
     }
-    void Page::stroke(Path const& path, Color color, double width)
+    void Page::stroke(Path const& path, Color color, double width, StrokeStyle const& style)
     {
         ValidateOpacity(color.alpha);
         if (width < 0) throw std::invalid_argument("Negative PDF line width");
         if (!path.empty()) content_.emplace_back(Painting{Rgb(color) + " RG\n" + Number(width) + " w\n"
-            + path.operators() + "S\n", color.alpha});
+            + StrokeOperators(style) + path.operators() + "S\n", color.alpha});
     }
     void Page::draw_image(Rect bounds, Image image, double opacity)
     {
         ValidateOpacity(opacity);
-        auto pixels = std::uint64_t{image.width} * image.height;
-        if (!pixels || pixels > (std::numeric_limits<std::size_t>::max)() / 3 || pixels * 3 != image.rgb.size()
-            || (!image.alpha.empty() && pixels != image.alpha.size()))
-            throw std::invalid_argument("Invalid PDF image data");
+        ValidateImage(image);
         content_.emplace_back(Placement{bounds, std::move(image), opacity});
+    }
+    void Page::draw_image(Rect bounds, ImageResource image, double opacity)
+    {
+        ValidateOpacity(opacity);
+        content_.emplace_back(Placement{bounds, image, opacity});
     }
     void Page::draw_text(std::vector<PlacedGlyph> glyphs, double size, Color color, std::u16string actualText)
     {
@@ -172,11 +217,18 @@ namespace folia::pdf
         if (uri.starts_with("http://") || uri.starts_with("https://") || uri.starts_with("mailto:"))
             links_.push_back({bounds, std::move(uri)});
     }
+    void Page::bookmark(std::string title, std::uint32_t level, double top)
+    {
+        if (!level || !std::isfinite(top) || top < 0 || top > size_.height)
+            throw std::invalid_argument("Invalid PDF bookmark destination");
+        if (!title.empty()) bookmarks_.push_back({std::move(title), level, top});
+    }
 
     struct Writer::State
     {
         struct Character { double width; Rect bounds; pdfio_obj_t* program; std::u16string text; };
         struct Font { pdfio_obj_t* object; std::vector<Character> characters; };
+        struct Bookmark { std::string title; std::uint32_t level; double y; pdfio_obj_t* page; };
         static constexpr std::size_t bankSize = 255;
 
         explicit State(std::ostream& output, Metadata value) : out(output), metadata(std::move(value)) {}
@@ -187,6 +239,8 @@ namespace folia::pdf
         pdfio_file_t* file = nullptr;
         std::array<char, 256> message{};
         std::vector<Font> fonts;
+        std::vector<pdfio_obj_t*> images;
+        std::vector<Bookmark> bookmarks;
         std::map<double, pdfio_obj_t*> alphas;
         std::size_t pageCount = 0;
         bool acceptsOutput = true;
@@ -254,22 +308,32 @@ namespace folia::pdf
         }
         pdfio_obj_t* data(std::string_view text) { return data(dictionary(), text.data(), text.size()); }
 
+        pdfio_dict_t* image_description(std::uint32_t width, std::uint32_t height, int colors)
+        {
+            auto dict = dictionary();
+            check(pdfioDictSetName(dict, "Type", "XObject"));
+            check(pdfioDictSetName(dict, "Subtype", "Image"));
+            check(pdfioDictSetName(dict, "ColorSpace", colors == 1 ? "DeviceGray" : "DeviceRGB"));
+            check(pdfioDictSetNumber(dict, "Width", width));
+            check(pdfioDictSetNumber(dict, "Height", height));
+            check(pdfioDictSetNumber(dict, "BitsPerComponent", 8));
+            return dict;
+        }
         pdfio_obj_t* image(Image const& image)
         {
-            auto description = [&](char const* space) {
-                auto dict = dictionary();
-                check(pdfioDictSetName(dict, "Type", "XObject"));
-                check(pdfioDictSetName(dict, "Subtype", "Image"));
-                check(pdfioDictSetName(dict, "ColorSpace", space));
-                check(pdfioDictSetNumber(dict, "Width", image.width));
-                check(pdfioDictSetNumber(dict, "Height", image.height));
-                check(pdfioDictSetNumber(dict, "BitsPerComponent", 8));
-                return dict;
-            };
-            auto dict = description("DeviceRGB");
+            auto dict = image_description(image.width, image.height, 3);
             if (!image.alpha.empty())
-                check(pdfioDictSetObj(dict, "SMask", data(description("DeviceGray"), image.alpha.data(), image.alpha.size())));
+                check(pdfioDictSetObj(dict, "SMask", data(image_description(image.width, image.height, 1),
+                    image.alpha.data(), image.alpha.size())));
             return data(dict, image.rgb.data(), image.rgb.size());
+        }
+        pdfio_obj_t* image(JpegImage image)
+        {
+            auto dict = image_description(image.width, image.height, image.grayscale ? 1 : 3);
+            check(pdfioDictSetName(dict, "Filter", "DCTDecode"));
+            auto obj = object(dict);
+            write_stream(pdfioObjCreateStream(obj, PDFIO_FILTER_NONE), image.bytes.data(), image.bytes.size());
+            return obj;
         }
 
         std::string opacity(pdfio_dict_t* resources, double alpha)
@@ -341,6 +405,70 @@ namespace folia::pdf
             }
         }
 
+        void write_bookmarks()
+        {
+            if (bookmarks.empty()) return;
+            struct Node
+            {
+                pdfio_obj_t* object = nullptr;
+                Node *parent = nullptr, *first = nullptr, *last = nullptr, *previous = nullptr, *next = nullptr;
+                std::uint32_t level = 0;
+                std::size_t descendants = 0;
+            };
+            std::vector<Node> nodes(bookmarks.size() + 1);
+            auto& root = nodes.front();
+            root.object = object(dictionary());
+            std::vector<Node*> parents{&root};
+            for (std::size_t i = 0; i < bookmarks.size(); ++i)
+            {
+                auto& node = nodes[i + 1];
+                node.object = object(dictionary());
+                node.level = bookmarks[i].level;
+                while (parents.back()->level >= node.level) parents.pop_back();
+                auto& parent = *parents.back();
+                node.parent = &parent;
+                node.previous = parent.last;
+                if (parent.last) parent.last->next = &node;
+                else parent.first = &node;
+                parent.last = &node;
+                parents.push_back(&node);
+            }
+            for (auto i = nodes.size() - 1; i > 0; --i)
+                nodes[i].parent->descendants += nodes[i].descendants + 1;
+
+            auto set_ref = [&](pdfio_dict_t* dict, char const* key, Node const* node) {
+                if (node) check(pdfioDictSetObj(dict, key, node->object));
+            };
+            for (std::size_t i = 0; i < nodes.size(); ++i)
+            {
+                auto const& node = nodes[i];
+                auto dict = check(pdfioObjGetDict(node.object));
+                if (node.descendants)
+                {
+                    set_ref(dict, "First", node.first);
+                    set_ref(dict, "Last", node.last);
+                    check(pdfioDictSetNumber(dict, "Count", static_cast<double>(node.descendants)));
+                }
+                if (i == 0) check(pdfioDictSetName(dict, "Type", "Outlines"));
+                else
+                {
+                    auto const& entry = bookmarks[i - 1];
+                    auto title = TextString(entry.title);
+                    check(pdfioDictSetBinary(dict, "Title", title.data(), title.size()));
+                    set_ref(dict, "Parent", node.parent);
+                    set_ref(dict, "Prev", node.previous);
+                    set_ref(dict, "Next", node.next);
+                    auto destination = array();
+                    check(pdfioArrayAppendObj(destination, entry.page));
+                    check(pdfioArrayAppendName(destination, "XYZ"));
+                    for (auto value : {0.0, entry.y, 0.0}) check(pdfioArrayAppendNumber(destination, value));
+                    check(pdfioDictSetArray(dict, "Dest", destination));
+                }
+                check(pdfioObjClose(node.object));
+            }
+            check(pdfioDictSetObj(check(pdfioFileGetCatalog(file)), "Outlines", root.object));
+        }
+
         void write_information()
         {
             auto fields = std::array{
@@ -355,7 +483,7 @@ namespace folia::pdf
             {
                 if (text->empty()) continue;
                 auto& bytes = storage[count];
-                bytes = InfoString(*text);
+                bytes = TextString(*text);
                 entries[count++] = {key, bytes.data(), bytes.size()};
             }
             if (count == 0) return;
@@ -392,6 +520,26 @@ namespace folia::pdf
         return Glyph(index, &s);
     }
 
+    ImageResource Writer::define_image(Image const& image)
+    {
+        auto& s = *state_;
+        s.ready();
+        ValidateImage(image);
+        s.images.push_back(s.image(image));
+        return ImageResource(s.images.size() - 1, &s);
+    }
+
+    ImageResource Writer::define_image(JpegImage image)
+    {
+        auto& s = *state_;
+        s.ready();
+        if (!image.width || !image.height || image.bytes.size() < 4
+            || image.bytes[0] != 0xff || image.bytes[1] != 0xd8)
+            throw std::invalid_argument("Invalid JPEG image data");
+        s.images.push_back(s.image(image));
+        return ImageResource(s.images.size() - 1, &s);
+    }
+
     void Writer::append(Page const& page)
     {
         auto& s = *state_;
@@ -417,7 +565,10 @@ namespace folia::pdf
                 commands += "q\n" + s.opacity(alphas, paint->opacity) + paint->operators + "Q\n";
             else if (auto image = std::get_if<Page::Placement>(&item))
             {
-                auto obj = s.image(image->image);
+                auto resource = std::get_if<ImageResource>(&image->image);
+                if (resource && resource->writer_ != &s)
+                    throw std::invalid_argument("Image belongs to another PDF writer");
+                auto obj = resource ? s.images.at(resource->index_) : s.image(std::get<Image>(image->image));
                 auto key = s.string(std::format("Im{}", pdfioObjGetNumber(obj)));
                 s.check(pdfioDictSetObj(images, key, obj));
                 auto r = image->bounds;
@@ -473,6 +624,12 @@ namespace folia::pdf
             }
         }
         s.write_stream(pdfioFileCreatePage(s.file, desc), commands.data(), commands.size());
+        if (!page.bookmarks_.empty())
+        {
+            auto object = s.check(pdfioFileGetPage(s.file, s.pageCount));
+            for (auto const& entry : page.bookmarks_)
+                s.bookmarks.push_back({entry.title, entry.level, paper.height - entry.top, object});
+        }
         ++s.pageCount;
     }
     void Writer::finish()
@@ -481,6 +638,7 @@ namespace folia::pdf
         s.ready();
         if (!s.pageCount) throw std::logic_error("PDF requires at least one page");
         s.write_fonts();
+        s.write_bookmarks();
         s.write_information();
         s.check(pdfioFileClose(std::exchange(s.file, nullptr)));
     }

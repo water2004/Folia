@@ -11,6 +11,7 @@ namespace folia::platform
     namespace
     {
         constexpr double pointsPerDip = .75;
+        constexpr float pathToleranceDip = .05f;
         using namespace Microsoft::WRL;
         using Matrix = D2D1::Matrix3x2F;
 
@@ -38,49 +39,227 @@ namespace folia::platform
             return normal(rect.left) && normal(rect.top) && normal(rect.right) && normal(rect.bottom);
         }
 
+        enum class GeometryUse { Fill, Stroke, Glyph };
+
+        struct StrokeTopology
+        {
+            bool openFigures = false;
+            bool zeroLengthFigures = false;
+            bool unstrokedSegments = false;
+            bool roundOverrides = false;
+            double sharpestJoinCosine = 1;
+
+            void Begin(D2D1_POINT_2F point)
+            {
+                start = current = point;
+                first = last = {};
+                hasSegments = false;
+            }
+
+            void Line(D2D1_POINT_2F point)
+            {
+                auto direction = Direction(current, {point});
+                Segment(point, direction, direction);
+            }
+
+            void Cubic(D2D1_BEZIER_SEGMENT const& curve)
+            {
+                auto outgoing = Direction(current, {curve.point1, curve.point2, curve.point3});
+                auto incoming = Direction(curve.point3, {curve.point2, curve.point1, current});
+                Segment(curve.point3, outgoing, {-incoming.x, -incoming.y});
+            }
+
+            void End(bool closed)
+            {
+                if (!hasSegments) return;
+                if (!Present(first)) zeroLengthFigures = true;
+                if (!closed) openFigures = true;
+                else
+                {
+                    if (Present(Direction(current, {start}))) Line(start);
+                    Join(last, first);
+                }
+            }
+
+            void Flags(D2D1_PATH_SEGMENT flags)
+            {
+                unstrokedSegments |= (flags & D2D1_PATH_SEGMENT_FORCE_UNSTROKED) != 0;
+                roundOverrides |= (flags & D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN) != 0;
+            }
+
+        private:
+            static bool Present(pdf::Point v) { return v.x != 0 || v.y != 0; }
+
+            static pdf::Point Direction(D2D1_POINT_2F start, std::initializer_list<D2D1_POINT_2F> points)
+            {
+                for (auto end : points)
+                {
+                    auto dx = static_cast<double>(end.x) - start.x;
+                    auto dy = static_cast<double>(end.y) - start.y;
+                    if (auto length = std::hypot(dx, dy); length > 0) return {dx / length, dy / length};
+                }
+                return {};
+            }
+
+            void Join(pdf::Point a, pdf::Point b)
+            {
+                if (Present(a) && Present(b))
+                    sharpestJoinCosine = (std::min)(sharpestJoinCosine, a.x * b.x + a.y * b.y);
+            }
+
+            void Segment(D2D1_POINT_2F end, pdf::Point outgoing, pdf::Point incoming)
+            {
+                hasSegments = true;
+                current = end;
+                if (!Present(outgoing)) return;
+                Join(last, outgoing);
+                if (!Present(first)) first = outgoing;
+                last = incoming;
+            }
+
+            D2D1_POINT_2F start{}, current{};
+            pdf::Point first{}, last{};
+            bool hasSegments = false;
+        };
+
         class GeometrySink final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, ID2D1SimplifiedGeometrySink>
         {
         public:
-            explicit GeometrySink(bool glyph = false) : glyph_(glyph) {}
+            explicit GeometrySink(GeometryUse use = GeometryUse::Fill) : use_(use) {}
             pdf::Path path;
             pdf::FillRule rule = pdf::FillRule::Winding;
+            StrokeTopology stroke;
 
             IFACEMETHOD_(void, SetFillMode)(D2D1_FILL_MODE mode) override
             {
                 rule = mode == D2D1_FILL_MODE_WINDING ? pdf::FillRule::Winding : pdf::FillRule::EvenOdd;
             }
-            IFACEMETHOD_(void, SetSegmentFlags)(D2D1_PATH_SEGMENT) override {}
+            IFACEMETHOD_(void, SetSegmentFlags)(D2D1_PATH_SEGMENT flags) override
+            {
+                if (use_ == GeometryUse::Stroke) stroke.Flags(flags);
+            }
             IFACEMETHOD_(void, BeginFigure)(D2D1_POINT_2F point, D2D1_FIGURE_BEGIN mode) override try
             {
-                filled_ = mode == D2D1_FIGURE_BEGIN_FILLED;
-                if (filled_ && SUCCEEDED(status_)) path.move_to(Map(point));
+                keepFigure_ = mode == D2D1_FIGURE_BEGIN_FILLED || use_ == GeometryUse::Stroke;
+                if (use_ == GeometryUse::Stroke) stroke.Begin(point);
+                if (keepFigure_ && SUCCEEDED(status_)) path.move_to(Map(point));
             }
             catch (...) { status_ = winrt::to_hresult(); }
             IFACEMETHOD_(void, AddLines)(D2D1_POINT_2F const* points, UINT32 count) override try
             {
-                if (filled_ && SUCCEEDED(status_))
-                    for (auto point : std::span(points, count)) path.line_to(Map(point));
+                if (keepFigure_ && SUCCEEDED(status_))
+                    for (auto point : std::span(points, count))
+                    {
+                        path.line_to(Map(point));
+                        if (use_ == GeometryUse::Stroke) stroke.Line(point);
+                    }
             }
             catch (...) { status_ = winrt::to_hresult(); }
             IFACEMETHOD_(void, AddBeziers)(D2D1_BEZIER_SEGMENT const* curves, UINT32 count) override try
             {
-                if (filled_ && SUCCEEDED(status_))
+                if (keepFigure_ && SUCCEEDED(status_))
                     for (auto const& curve : std::span(curves, count))
+                    {
                         path.cubic_to(Map(curve.point1), Map(curve.point2), Map(curve.point3));
+                        if (use_ == GeometryUse::Stroke) stroke.Cubic(curve);
+                    }
             }
             catch (...) { status_ = winrt::to_hresult(); }
             IFACEMETHOD_(void, EndFigure)(D2D1_FIGURE_END end) override try
             {
-                if (filled_ && SUCCEEDED(status_) && end == D2D1_FIGURE_END_CLOSED) path.close();
+                auto closed = end == D2D1_FIGURE_END_CLOSED;
+                if (use_ == GeometryUse::Stroke) stroke.End(closed);
+                if (keepFigure_ && SUCCEEDED(status_) && closed) path.close();
             }
             catch (...) { status_ = winrt::to_hresult(); }
             IFACEMETHOD(Close)() override { return status_; }
 
         private:
-            pdf::Point Map(D2D1_POINT_2F p) const { return {p.x, glyph_ ? -p.y : p.y}; }
-            bool glyph_;
-            bool filled_ = false;
+            pdf::Point Map(D2D1_POINT_2F p) const { return {p.x, use_ == GeometryUse::Glyph ? -p.y : p.y}; }
+            GeometryUse use_;
+            bool keepFigure_ = false;
             HRESULT status_ = S_OK;
+        };
+
+        std::optional<pdf::LineCap> PdfCap(D2D1_CAP_STYLE cap)
+        {
+            switch (cap)
+            {
+            case D2D1_CAP_STYLE_FLAT: return pdf::LineCap::Butt;
+            case D2D1_CAP_STYLE_ROUND: return pdf::LineCap::Round;
+            case D2D1_CAP_STYLE_SQUARE: return pdf::LineCap::Square;
+            default: return std::nullopt;
+            }
+        }
+
+        struct StrokeDefinition
+        {
+            explicit StrokeDefinition(ID2D1StrokeStyle* style)
+            {
+                if (!style) return;
+                properties = D2D1::StrokeStyleProperties(style->GetStartCap(), style->GetEndCap(),
+                    style->GetDashCap(), style->GetLineJoin(), style->GetMiterLimit(), style->GetDashStyle(),
+                    style->GetDashOffset());
+                ComPtr<ID2D1StrokeStyle1> extended;
+                if (SUCCEEDED(style->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf()))))
+                    transform = extended->GetStrokeTransformType();
+                if (auto count = style->GetDashesCount())
+                {
+                    dashes.resize(count);
+                    style->GetDashes(dashes.data(), count);
+                }
+            }
+
+            std::optional<pdf::StrokeStyle> Native(StrokeTopology const& path, float width,
+                std::vector<double>& lengths) const
+            {
+                if (path.unstrokedSegments || path.zeroLengthFigures) return std::nullopt;
+                pdf::StrokeStyle result;
+                switch (properties.lineJoin)
+                {
+                case D2D1_LINE_JOIN_ROUND: result.join = pdf::LineJoin::Round; break;
+                case D2D1_LINE_JOIN_BEVEL: result.join = pdf::LineJoin::Bevel; break;
+                case D2D1_LINE_JOIN_MITER:
+                case D2D1_LINE_JOIN_MITER_OR_BEVEL:
+                    result.miter_limit = (std::max)(1.0, static_cast<double>(properties.miterLimit));
+                    // PDF bevels an over-limit join. Direct2D's plain miter
+                    // can leave a clipped point, so only use PDF if the limit is not reached.
+                    if (properties.lineJoin == D2D1_LINE_JOIN_MITER && path.sharpestJoinCosine
+                        < 2 / (result.miter_limit * result.miter_limit) - 1)
+                        return std::nullopt;
+                    break;
+                default: return std::nullopt;
+                }
+                if (path.roundOverrides && result.join != pdf::LineJoin::Round) return std::nullopt;
+
+                auto dashed = properties.dashStyle != D2D1_DASH_STYLE_SOLID;
+                auto cap = dashed ? properties.dashCap : properties.startCap;
+                if (path.openFigures && (properties.startCap != cap || properties.endCap != cap))
+                    return std::nullopt;
+                if (dashed || path.openFigures)
+                {
+                    auto mapped = PdfCap(cap);
+                    if (!mapped) return std::nullopt;
+                    result.cap = *mapped;
+                }
+                if (dashed)
+                {
+                    // A device-pixel dash length cannot follow PDF's device-dependent hairline width.
+                    if (transform == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE || dashes.empty()
+                        || std::ranges::any_of(dashes, [](float length) { return !std::isfinite(length) || length < 0; })
+                        || std::ranges::none_of(dashes, [](float length) { return length > 0; }))
+                        return std::nullopt;
+                    lengths.reserve(dashes.size());
+                    for (auto length : dashes) lengths.push_back(static_cast<double>(length) * width);
+                    result.dashes = lengths;
+                    result.dash_phase = static_cast<double>(properties.dashOffset) * width;
+                }
+                return result;
+            }
+
+            D2D1_STROKE_STYLE_PROPERTIES properties = D2D1::StrokeStyleProperties();
+            D2D1_STROKE_TRANSFORM_TYPE transform = D2D1_STROKE_TRANSFORM_TYPE_NORMAL;
+            std::vector<float> dashes;
         };
 
         void Require(bool condition, char const* feature)
@@ -139,7 +318,7 @@ namespace folia::platform
                 }
                 auto key = std::pair{glyph, std::move(text)};
                 if (auto it = entry.glyphs.find(key); it != entry.glyphs.end()) return it->second;
-                auto outline = Make<GeometrySink>(true);
+                auto outline = Make<GeometrySink>(GeometryUse::Glyph);
                 if (!outline) throw std::bad_alloc();
                 winrt::check_hresult(face.GetGlyphRunOutline(1000, &glyph, nullptr, nullptr,
                     1, FALSE, FALSE, outline.Get()));
@@ -198,12 +377,42 @@ namespace folia::platform
             return image;
         }
 
+        class Bitmaps
+        {
+        public:
+            Bitmaps(pdf::Writer& writer, ID2D1DeviceContext& context) : writer_(writer), context_(context) {}
+
+            pdf::ImageResource Resolve(ID2D1Bitmap& bitmap, std::span<const PrintPage::Bitmap> placements)
+            {
+                auto found = std::ranges::find_if(placements, [&](auto const& value) {
+                    return value.bitmap.Get() == &bitmap;
+                });
+                if (found == placements.end() || !found->source)
+                    return writer_.define_image(ReadBitmap(context_, bitmap));
+                auto const& source = found->source;
+                if (auto cached = images_.find(source); cached != images_.end()) return cached->second;
+                auto size = bitmap.GetPixelSize();
+                auto image = source->jpeg
+                    ? writer_.define_image(pdf::JpegImage{size.width, size.height, *source->jpeg, source->grayscale})
+                    : writer_.define_image(ReadBitmap(context_, bitmap));
+                images_.emplace(source, image);
+                return image;
+            }
+
+        private:
+            pdf::Writer& writer_;
+            ID2D1DeviceContext& context_;
+            // Keep PDF object identity without retaining pixels or GPU resources.
+            std::map<std::weak_ptr<const PrintBitmapSource>, pdf::ImageResource, std::owner_less<>> images_;
+        };
+
         class VectorSink final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, ID2D1CommandSink>
         {
         public:
-            VectorSink(pdf::Page& page, ID2D1DeviceContext& context, Fonts& fonts,
-                Matrix base, D2D1_RECT_F clip, bool nested = false)
-                : page_(page), context_(context), fonts_(fonts), base_(base), clips_{clip}, nested_(nested) {}
+            VectorSink(pdf::Page& page, ID2D1DeviceContext& context, Fonts& fonts, Bitmaps& bitmaps,
+                std::span<const PrintPage::Bitmap> bitmapSources, Matrix base, D2D1_RECT_F clip, bool nested = false)
+                : page_(page), context_(context), fonts_(fonts), bitmaps_(bitmaps), bitmapSources_(bitmapSources),
+                  base_(base), clips_{clip}, nested_(nested) {}
 
             void Stream(ID2D1CommandList& commands)
             {
@@ -246,8 +455,8 @@ namespace folia::platform
             {
                 return Attempt([&] {
                     Require(!opacity, "opacity brush");
-                    auto outline = Geometry(*geometry);
-                    Paint([&] { page_.fill(outline->path, SolidColor(brush), outline->rule); });
+                    auto outline = Geometry(*geometry, Current());
+                    page_.fill(outline->path, SolidColor(brush), outline->rule);
                 });
             }
             IFACEMETHOD(DrawLine)(D2D1_POINT_2F a, D2D1_POINT_2F b, ID2D1Brush* brush,
@@ -256,6 +465,7 @@ namespace folia::platform
                 return Attempt([&] {
                     if (!style)
                     {
+                        if (width <= 0) return;
                         pdf::Path path;
                         path.move_to(Point(a));
                         path.line_to(Point(b));
@@ -281,6 +491,7 @@ namespace folia::platform
                 return Attempt([&] {
                     if (!style)
                     {
+                        if (width <= 0) return;
                         Paint([&] { page_.stroke(pdf::Path::rectangle(Rect(*rect)), SolidColor(brush), width); });
                         return;
                     }
@@ -310,13 +521,17 @@ namespace folia::platform
                     auto size = bitmap->GetSize();
                     auto full = D2D1::RectF(0, 0, size.width, size.height);
                     auto from = source ? Rect(*source) : Rect(full);
-                    auto to = destination ? Rect(*destination) : pdf::Rect{0, 0, from.width, from.height};
+                    auto bounds = destination ? *destination : D2D1::RectF(0, 0,
+                        static_cast<float>(from.width), static_cast<float>(from.height));
+                    auto to = Rect(bounds);
                     if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return;
+                    auto visible = Intersect(clips_.back(), TransformBounds(bounds, Current()));
+                    if (visible.right <= visible.left || visible.bottom <= visible.top) return;
                     Paint([&] {
                         if (source) page_.clip(pdf::Path::rectangle(to));
                         auto sx = to.width / from.width, sy = to.height / from.height;
                         page_.draw_image({to.x - from.x * sx, to.y - from.y * sy, size.width * sx, size.height * sy},
-                            ReadBitmap(context_, *bitmap), opacity);
+                            bitmaps_.Resolve(*bitmap, bitmapSources_), opacity);
                     });
                 });
             }
@@ -346,7 +561,7 @@ namespace folia::platform
                         clip = Intersect(clip, TransformBounds(*source, shift));
                         page_.clip(pdf::Path::rectangle(Rect(clip)));
                     }
-                    auto child = Make<VectorSink>(page_, context_, fonts_, shift, clip, true);
+                    auto child = Make<VectorSink>(page_, context_, fonts_, bitmaps_, bitmapSources_, shift, clip, true);
                     if (!child) throw std::bad_alloc();
                     child->Stream(*list.Get());
                     page_.restore();
@@ -366,7 +581,7 @@ namespace folia::platform
                     if (layer->geometricMask)
                     {
                         auto matrix = Matrix::ReinterpretBaseType(&layer->maskTransform)[0] * Current();
-                        auto outline = Geometry(*layer->geometricMask, &matrix);
+                        auto outline = Geometry(*layer->geometricMask, matrix);
                         D2D1_RECT_F bounds{};
                         winrt::check_hresult(layer->geometricMask->GetBounds(&matrix, &bounds));
                         clips_.back() = Intersect(clips_.back(), bounds);
@@ -418,22 +633,84 @@ namespace folia::platform
                 clips_.pop_back();
                 page_.restore();
             }
-            ComPtr<GeometrySink> Geometry(ID2D1Geometry& geometry, Matrix const* matrix = nullptr)
+            ComPtr<GeometrySink> Geometry(ID2D1Geometry& geometry, Matrix const& matrix,
+                GeometryUse use = GeometryUse::Fill, float tolerance = pathToleranceDip)
             {
-                auto sink = Make<GeometrySink>();
+                auto sink = Make<GeometrySink>(use);
                 if (!sink) throw std::bad_alloc();
+                // Simplify at the displayed size. Formula glyphs can use
+                // coordinates thousands of times larger than their page size.
                 winrt::check_hresult(geometry.Simplify(D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,
-                    matrix, .05f, sink.Get()));
+                    &matrix, tolerance, sink.Get()));
                 winrt::check_hresult(sink->Close());
                 return sink;
             }
             void Stroke(ID2D1Geometry& geometry, ID2D1Brush* brush, float width, ID2D1StrokeStyle* style)
             {
+                StrokeDefinition stroke(style);
+                auto hairline = stroke.transform == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE;
+                if (width <= 0 && !hairline) return;
+                auto normal = stroke.transform == D2D1_STROKE_TRANSFORM_TYPE_NORMAL;
+                auto matrix = Current();
+                auto stretch = std::hypot(std::hypot(matrix._11, matrix._12), std::hypot(matrix._21, matrix._22));
+                auto path = Geometry(geometry, normal ? Matrix::Identity() : matrix, GeometryUse::Stroke,
+                    normal ? pathToleranceDip / (std::max)(1.f, stretch) : pathToleranceDip);
+                auto color = SolidColor(brush);
+                std::vector<double> lengths;
+                if (auto native = stroke.Native(path->stroke, width, lengths))
+                {
+                    if (normal) Paint([&] { page_.stroke(path->path, color, width, *native); });
+                    else page_.stroke(path->path, color, hairline ? 0 : width, *native);
+                    return;
+                }
+                auto outline = StrokeOutline(geometry, stroke, style, matrix, width, stretch);
+                page_.fill(outline->path, color, outline->rule);
+            }
+
+            static float OutlineTolerance(float paperWidth)
+            {
+                // Keep the two outline edges from shifting by a substantial
+                // fraction of a thin stroke's width.
+                return paperWidth > 0 ? (std::min)(pathToleranceDip, paperWidth / 8) : pathToleranceDip;
+            }
+
+            ComPtr<GeometrySink> StrokeOutline(ID2D1Geometry& geometry, StrokeDefinition const& stroke,
+                ID2D1StrokeStyle* style, Matrix const& matrix, float width, float stretch)
+            {
                 auto sink = Make<GeometrySink>();
                 if (!sink) throw std::bad_alloc();
-                winrt::check_hresult(geometry.Widen(width, style, nullptr, .05f, sink.Get()));
+                if (stroke.transform == D2D1_STROKE_TRANSFORM_TYPE_NORMAL)
+                {
+                    auto determinant = static_cast<double>(matrix._11) * matrix._22
+                        - static_cast<double>(matrix._12) * matrix._21;
+                    // The determinant divided by an upper bound on the maximum
+                    // stretch bounds the minimum paper width from below.
+                    auto paperWidth = stretch > 0 ? static_cast<float>(width * std::abs(determinant) / stretch) : 0;
+                    winrt::check_hresult(geometry.Widen(width, style, &matrix, OutlineTolerance(paperWidth), sink.Get()));
+                }
+                else
+                {
+                    // For a fixed-width pen the path gets the transform before the stroke expands.
+                    ComPtr<ID2D1Factory> factory;
+                    context_.GetFactory(factory.GetAddressOf());
+                    ComPtr<ID2D1TransformedGeometry> transformed;
+                    winrt::check_hresult(factory->CreateTransformedGeometry(&geometry, matrix, transformed.GetAddressOf()));
+                    ComPtr<ID2D1StrokeStyle> outputStyle;
+                    auto custom = stroke.properties.dashStyle == D2D1_DASH_STYLE_CUSTOM;
+                    winrt::check_hresult(factory->CreateStrokeStyle(stroke.properties,
+                        custom ? stroke.dashes.data() : nullptr, custom ? static_cast<UINT32>(stroke.dashes.size()) : 0,
+                        outputStyle.GetAddressOf()));
+                    if (stroke.transform == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE)
+                    {
+                        float dpiX = 0, dpiY = 0;
+                        context_.GetDpi(&dpiX, &dpiY);
+                        width = 96 / dpiX;
+                    }
+                    winrt::check_hresult(transformed->Widen(width, outputStyle.Get(), nullptr,
+                        OutlineTolerance(width), sink.Get()));
+                }
                 winrt::check_hresult(sink->Close());
-                Paint([&] { page_.fill(sink->path, SolidColor(brush), sink->rule); });
+                return sink;
             }
             void DrawText(D2D1_POINT_2F origin, DWRITE_GLYPH_RUN const& run,
                 DWRITE_GLYPH_RUN_DESCRIPTION const* description, pdf::Color color)
@@ -515,6 +792,8 @@ namespace folia::platform
             pdf::Page& page_;
             ID2D1DeviceContext& context_;
             Fonts& fonts_;
+            Bitmaps& bitmaps_;
+            std::span<const PrintPage::Bitmap> bitmapSources_;
             Matrix base_, local_ = Matrix::Identity();
             std::vector<D2D1_RECT_F> clips_;
             std::exception_ptr failure_;
@@ -525,10 +804,11 @@ namespace folia::platform
     struct PrintPdf::State
     {
         State(pdf::Writer& writer, ID2D1DeviceContext& context)
-            : writer(writer), context(context), fonts(writer) {}
+            : writer(writer), context(context), fonts(writer), bitmaps(writer, context) {}
         pdf::Writer& writer;
         ID2D1DeviceContext& context;
         Fonts fonts;
+        Bitmaps bitmaps;
     };
 
     PrintPdf::PrintPdf(pdf::Writer& writer, ID2D1DeviceContext& context)
@@ -540,7 +820,7 @@ namespace folia::platform
         auto& state = *state_;
         pdf::Page page({source.size.width * pointsPerDip, source.size.height * pointsPerDip});
         page.transform({pointsPerDip, 0, 0, pointsPerDip, 0, 0});
-        auto sink = Make<VectorSink>(page, state.context, state.fonts, Matrix::Identity(),
+        auto sink = Make<VectorSink>(page, state.context, state.fonts, state.bitmaps, std::span(source.bitmaps), Matrix::Identity(),
             D2D1::RectF(0, 0, source.size.width, source.size.height));
         if (!sink) throw std::bad_alloc();
         sink->Stream(*source.commands.Get());
@@ -550,6 +830,8 @@ namespace folia::platform
             page.link({bounds.x * pointsPerDip, bounds.y * pointsPerDip,
                 bounds.width * pointsPerDip, bounds.height * pointsPerDip}, link.uri);
         }
+        for (auto const& bookmark : source.bookmarks)
+            page.bookmark(bookmark.title, bookmark.level, bookmark.top * pointsPerDip);
         state.writer.append(page);
     }
 }
