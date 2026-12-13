@@ -30,7 +30,7 @@ namespace winrt::Folia::implementation
         auto tab = workspaceDocuments.Find(id);
         if (!tab || !tab->editor || !tab->editor->loaded) return nullptr;
         auto& editor = tab->editor->session;
-        auto name = editor.HasFile() ? editor.DisplayName() : Localize(L"UntitledMarkdown");
+        auto name = editor.DisplayName();
         return std::make_shared<EditorPrintSource>(EditorPrintSource{
             editor.BuildPublicationRenderModel(rendered), editor.BaseDirectory(), std::wstring(name),
             appSettings.media, editor.Revision()});

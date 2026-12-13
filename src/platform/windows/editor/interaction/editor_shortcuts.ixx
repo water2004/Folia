@@ -93,6 +93,10 @@ inline std::vector<EditorShortcutBinding> default_editor_shortcuts() {
         return EditorKeyGesture{key, true, shift, alt};
     };
     return {
+        built_in_shortcut("agent.inline", "agent.inline", EditorKeyGesture{K::I, false, false, true}),
+        built_in_shortcut("agent.beside", "agent.beside", ctrl(K::I, false, true)),
+        built_in_shortcut("agent.next_edit", "agent.next_edit", EditorKeyGesture{K::F7}),
+        built_in_shortcut("agent.previous_edit", "agent.previous_edit", EditorKeyGesture{K::F7, false, true}),
         built_in_shortcut("file.new", "file.new", ctrl(K::N)),
         built_in_shortcut("file.open", "file.open", ctrl(K::O)),
         built_in_shortcut("file.open_folder", "file.open_folder", ctrl(K::O, true)),

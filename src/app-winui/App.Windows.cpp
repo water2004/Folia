@@ -90,13 +90,13 @@ namespace winrt::Folia::implementation {
             Exit();
         }
     }
+    void App::ActivateWorkspaceWindow(MainWindow* target) {
+        auto handle = target->WindowHandle();
+        if (::IsIconic(handle)) ::ShowWindow(handle, SW_RESTORE);
+        target->Activate();
+        ::SetForegroundWindow(handle);
+    }
     void App::OpenWorkspaceWindows(winrt::Folia::WorkspaceLaunchRequest const& request) {
-        auto foreground = [](MainWindow* target) {
-            auto handle = target->WindowHandle();
-            if (::IsIconic(handle)) ::ShowWindow(handle, SW_RESTORE);
-            target->Activate();
-            ::SetForegroundWindow(handle);
-        };
         auto recent = [&](std::filesystem::path const& path) {
             MainWindow* best = nullptr;
             for (auto const& item : windows) {
@@ -110,7 +110,7 @@ namespace winrt::Folia::implementation {
         auto create = [&] {
             return winrt::get_self<MainWindow>(CreateMainWindow().as<winrt::Folia::MainWindow>());
         };
-        if (request.documents.empty()) foreground(create());
+        if (request.documents.empty()) ActivateWorkspaceWindow(create());
         else {
             auto target = recent({});
             bool emptyWindow = !target;
@@ -119,12 +119,12 @@ namespace winrt::Folia::implementation {
             for (auto const& path : request.documents) {
                 if (auto owner = recent(path)) {
                     auto doc = owner->workspaceDocuments.Find(path);
-                    foreground(owner);
+                    ActivateWorkspaceWindow(owner);
                     if (owner->workspaceDocuments.Keep(doc->id)) owner->UpdateDocumentTab(doc->id);
                     owner->ActivateView(owner->FindDocumentView(doc->id));
                 } else {
                     if (newWindows && !emptyWindow) target = create();
-                    foreground(target);
+                    ActivateWorkspaceWindow(target);
                     target->OpenWorkspaceFile(path, WorkspaceOpenMode::NewTab);
                     emptyWindow = false;
                 }
@@ -146,10 +146,19 @@ namespace winrt::Folia::implementation {
         return nullptr;
     }
 
-    void App::RefreshSharedDocument(MainWindow const* source, std::uint64_t id) {
+    std::vector<winrt::com_ptr<MainWindow>> App::DocumentWindows(std::uint64_t id, MainWindow const* exclude) const {
+        std::vector<winrt::com_ptr<MainWindow>> result;
         for (auto const& item : windows) {
             auto window = get_self<MainWindow>(item.window.as<winrt::Folia::MainWindow>());
-            if (window == source || window->windowClosed || !window->workspaceDocuments.Find(id)) continue;
+            if (window != exclude && !window->windowClosed && window->workspaceDocuments.Find(id))
+                result.push_back(window->get_strong());
+        }
+        return result;
+    }
+
+    void App::RefreshSharedDocument(MainWindow const* source, std::uint64_t id) {
+        if (windows.size() <= 1) return;
+        for (auto const& window : DocumentWindows(id, source)) {
             if (window->IsActiveDocument(id)) {
                 window->UpdateDocumentInfo(false);
                 window->UpdateSourceModeUi();
@@ -168,17 +177,24 @@ namespace winrt::Folia::implementation {
         }
         return nullptr;
     }
-    MainWindow* App::FindReferencedDocument(std::string_view key, std::filesystem::path const& path, std::uint64_t& id) const {
+    MainWindow* App::FindReferencedDocument(std::string_view key, std::filesystem::path const& path,
+        std::uint64_t& id, MainWindow const* preferred) const {
         auto locate = [&](bool byKey) -> MainWindow* {
+            MainWindow* best = nullptr;
             for (auto const& item : windows) {
                 auto owner = winrt::get_self<MainWindow>(item.window.as<winrt::Folia::MainWindow>());
                 if (owner->windowClosed) continue;
                 auto tab = byKey ? nullptr : owner->workspaceDocuments.Find(path);
                 if (byKey) for (auto const& doc : owner->workspaceDocuments.Items())
                     if (doc->referenceKey == key) { tab = doc; break; }
-                if (tab) { id = tab->id; return owner; }
+                if (!tab) continue;
+                if (owner == preferred) { id = tab->id; return owner; }
+                if (!best || owner->lastActivated >= best->lastActivated) {
+                    best = owner;
+                    id = tab->id;
+                }
             }
-            return nullptr;
+            return best;
         };
         if (!key.empty()) if (auto owner = locate(true)) return owner;
         return path.empty() ? nullptr : locate(false);

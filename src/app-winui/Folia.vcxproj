@@ -834,6 +834,9 @@
     <ClCompile Include="workspace\WorkspaceFileCoordinator.cpp" />
     <ClCompile Include="workspace\FolderExplorerController.cpp" />
     <ClCompile Include="MainWindow.Agent.cpp" />
+    <ClCompile Include="MainWindow.AgentDocuments.cpp" />
+    <ClCompile Include="MainWindow.AgentSide.cpp" />
+    <ClCompile Include="MainWindow.AgentInline.cpp" />
     <ClCompile Include="MainWindow.Print.cpp" />
     <ClCompile Include="MainWindow.Reading.cpp" />
     <ClCompile Include="editor\reading\ReadingView.cpp" />

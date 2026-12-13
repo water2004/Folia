@@ -80,7 +80,7 @@ namespace winrt::Folia::settings_ui
     winrt::hstring ShortcutActionLabel(ShortcutBinding const& binding)
     {
         if (!binding.custom_name.empty()) return winrt::to_hstring(binding.custom_name);
-        constexpr std::array<std::pair<std::string_view, std::wstring_view>, 65> labels{{
+        static constexpr std::pair<std::string_view, std::wstring_view> labels[]{
             {"file.open", L"Open"}, {"file.save", L"Save"},
             {"file.new", L"NewDocument"}, {"file.open_folder", L"OpenFolder"}, {"file.close", L"CloseTab"},
             {"view.next_tab", L"NextTab"}, {"view.previous_tab", L"PreviousTab"},
@@ -100,6 +100,8 @@ namespace winrt::Folia::settings_ui
             {"insert.image", L"Image"}, {"insert.footnote", L"Footnote"},
             {"insert.toc", L"TableOfContents"}, {"callout.note", L"Note"},
             {"callout.tip", L"Tip"}, {"callout.warning", L"Warning"},
+            {"agent.inline", L"InlineEditTitle"}, {"agent.beside", L"AgentBeside"},
+            {"agent.next_edit", L"AgentNextEdit"}, {"agent.previous_edit", L"AgentPreviousEdit"},
             {"view.source_mode", L"SourceMode"},
             {"block.heading1", L"Heading1"}, {"block.heading2", L"Heading2"},
             {"block.ordered_list", L"NumberedList"},
@@ -129,7 +131,7 @@ namespace winrt::Folia::settings_ui
             {"table.column_move_right", L"ShortcutTableMoveColumnRight"},
             {"table.row_delete", L"ShortcutTableDeleteRow"},
             {"table.column_delete", L"ShortcutTableDeleteColumn"},
-        }};
+        };
         for (auto const& [action, resource] : labels)
             if (binding.action_id == action) return Localize(resource);
         return winrt::to_hstring(binding.action_id);

@@ -11,11 +11,15 @@ namespace winrt::Folia::implementation {
 
     namespace {
         struct ChatListEntry : implements<ChatListEntry, Windows::Foundation::IStringable> {
-            explicit ChatListEntry(chat::Conversation const& conversation)
-                : id(conversation.id), title(to_hstring(conversation.title)) {}
-            hstring ToString() const { return title; }
+            ChatListEntry(std::string const& key, std::string const& name, bool pending)
+                : id(key), title(name), waiting(pending) {}
+            hstring ToString() const {
+                auto text = to_hstring(title);
+                return waiting ? Localize(L"ChatReviewPending") + L" · " + text : text;
+            }
             std::string id;
-            hstring title;
+            std::string title;
+            bool waiting;
         };
 
         void UpdateTitleHint(TextBlock const& label) {
@@ -27,16 +31,17 @@ namespace winrt::Folia::implementation {
         }
     }
 
-    void MainWindow::OpenChatDocument(std::uint64_t chatDocument, std::string_view key, std::filesystem::path const& path, EditorSourceLocation location) {
-        auto destination = editorGroups.ActiveGroup();
+    EditorGroup MainWindow::ChatDocumentGroup(std::uint64_t chatId) const {
         if (editorGroups.IsSplit()) {
-            for (auto group : {EditorGroup::Left, EditorGroup::Right}) {
-                auto view = editorGroups.Find(editorGroups.Selected(group));
-                if (view && view->document == chatDocument) destination = OtherEditorGroup(group);
-            }
+            if (auto group = editorGroups.GroupOf(FindDocumentView(chatId))) return OtherEditorGroup(*group);
         }
+        return editorGroups.ActiveGroup();
+    }
+
+    void MainWindow::OpenChatDocument(std::uint64_t chatDocument, std::string_view key, std::filesystem::path const& path, EditorSourceLocation location) {
+        const auto destination = ChatDocumentGroup(chatDocument);
         std::uint64_t id{};
-        if (auto owner = App::Current()->FindReferencedDocument(key, path, id)) {
+        if (auto owner = App::Current()->FindReferencedDocument(key, path, id, this)) {
             auto doc = owner->workspaceDocuments.Find(id);
             if (doc->editor) doc->editor->pendingLocation = location;
             if (owner == this && editorGroups.IsSplit()) {
@@ -44,7 +49,7 @@ namespace winrt::Folia::implementation {
                 ActivateView(view ? view : editorGroups.Add(destination, id));
                 RefreshDocumentTabs();
             } else owner->ActivateDocument(id);
-            owner->Activate();
+            if (owner != this) App::ActivateWorkspaceWindow(owner);
             owner->ApplyDocumentLocation();
         } else if (path.is_absolute()) {
             if (destination != editorGroups.ActiveGroup()) FocusOtherGroup();
@@ -110,7 +115,8 @@ namespace winrt::Folia::implementation {
             chatListIndex.clear();
             for (auto const& conversation : chats) {
                 chatListIndex.emplace(conversation.id, static_cast<int>(items.Size()));
-                items.Append(make<ChatListEntry>(conversation));
+                auto doc = workspaceDocuments.FindChat(conversation.id);
+                items.Append(make<ChatListEntry>(conversation.id, conversation.title, doc && ChatReviewPending(doc->id)));
             }
             SelectChatListItem(id);
         } catch (std::exception const& e) { ShowError(to_hstring(e.what())); }
@@ -170,9 +176,22 @@ namespace winrt::Folia::implementation {
             }
             if (co_await dialog.ShowAsync() != ContentDialogResult::Primary || windowClosed) co_return;
             if (remove) {
+                if (auto existing = App::Current()->FindChatWindow(id)) {
+                    auto tab = existing->workspaceDocuments.FindChat(id);
+                    if (existing->closingDocument || existing->closePending || !tab) {
+                        ShowError(Localize(L"ChatCloseBusy"));
+                        co_return;
+                    }
+                    if (auto view = existing->agentChatViews.find(tab->id); view != existing->agentChatViews.end())
+                        view->second->Stop();
+                    // The explicit delete confirmation also covers an unsaved reply.
+                    existing->CloseEditorViewAsync(existing->FindDocumentView(tab->id), TabCloseReason::DeleteConversation);
+                    if (existing->workspaceDocuments.FindChat(id)) {
+                        ShowError(Localize(L"ChatCloseBusy"));
+                        co_return;
+                    }
+                }
                 chat::DeleteConversation(id);
-                if (auto existing = App::Current()->FindChatWindow(id))
-                    existing->CloseDocumentAsync(existing->workspaceDocuments.FindChat(id)->id);
             } else if (!name.Text().empty()) {
                 conversation = chat::RenameConversation(id, to_string(name.Text()));
                 if (auto existing = App::Current()->FindChatWindow(id)) {
@@ -190,6 +209,48 @@ namespace winrt::Folia::implementation {
         catch (hresult_error const& error) { if (!windowClosed) ShowError(error.message()); }
     }
 
+    Windows::Foundation::IAsyncOperation<bool> MainWindow::ConfirmChatCloseAsync(std::uint64_t id) {
+        auto found = agentChatViews.find(id);
+        if (found == agentChatViews.end()) co_return true;
+        auto page = found->second;
+        if (page->ReviewPending() && !co_await ConfirmDiscardEditsAsync()) co_return false;
+        if (page->SavePendingReply()) co_return true;
+        auto lifetime = get_strong();
+        auto tab = workspaceDocuments.Find(id);
+        if (!tab || windowClosed) co_return false;
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.Title(box_value(Localize(L"ChatUnsavedReplyTitle")));
+        dialog.Content(box_value(LocalizeFormat(L"ChatUnsavedReplyMessage", {to_hstring(tab->chatTitle)})));
+        dialog.PrimaryButtonText(Localize(L"ChatDiscardReply"));
+        dialog.CloseButtonText(Localize(L"Cancel"));
+        dialog.DefaultButton(ContentDialogButton::Close);
+        co_return co_await dialog.ShowAsync() == ContentDialogResult::Primary && !windowClosed;
+    }
+
+    bool MainWindow::ChatReviewPending(std::uint64_t id) const {
+        auto view = agentChatViews.find(id);
+        return view != agentChatViews.end() && view->second->ReviewPending();
+    }
+
+    void MainWindow::RefreshChatReview(std::string const& chatId) {
+        if (windowClosed) return;
+        // A conversation stays in the sidebar after its tab closes or moves.
+        auto doc = workspaceDocuments.FindChat(chatId);
+        auto row = chatListIndex.find(chatId);
+        if (row == chatListIndex.end()) return;
+        auto index = static_cast<std::uint32_t>(row->second);
+        auto items = ChatList().Items();
+        if (index >= items.Size()) return;
+        auto item = items.GetAt(index).as<Windows::Foundation::IStringable>();
+        auto entry = get_self<ChatListEntry>(item);
+        bool waiting = doc && ChatReviewPending(doc->id);
+        if (entry->id != chatId || entry->waiting == waiting) return;
+        auto selected = ChatList().SelectedIndex();
+        items.SetAt(index, make<ChatListEntry>(chatId, entry->title, waiting));
+        if (selected == row->second) ChatList().SelectedIndex(selected);
+    }
+
     chat::ViewHost MainWindow::ChatHostFor(std::shared_ptr<WorkspaceDocument> const& document) {
         auto window = get_weak();
         chat::ViewHost host;
@@ -197,48 +258,18 @@ namespace winrt::Folia::implementation {
         host.changeTextLayout = [window](TextLayoutOptions const& value) {
             if (auto main = window.get(); main && !main->windowClosed) main->ChangeTextLayout(TextLayoutTarget::Chat, value);
         };
-        host.tabs = [window] {
-            std::vector<chat::OpenTab> snapshot;
-            if (auto main = window.get()) {
-                for (auto const& tab : main->workspaceDocuments.Items()) {
-                    if (!tab->editor) continue;
-                    chat::OpenTab data;
-                    data.documentId = tab->id;
-
-                    data.document = {tab->referenceKey, to_string(hstring(tab->path.native()))};
-                    data.title = to_string(tab->path.empty() ? Localize(L"UntitledMarkdown") : hstring(tab->path.filename().native()));
-                    if (tab->editor->loaded) {
-                        auto revision = tab->editor->session.ContentState();
-                        auto serial = tab->editor->openSerial;
-                        data.read = [window, queue = main->DispatcherQueue(), id = tab->id, revision, serial](std::stop_token stop) {
-                            auto task = std::make_shared<std::packaged_task<chat::TabSnapshot()>>([=] {
-                                auto main = window.get();
-                                auto doc = main ? main->workspaceDocuments.Find(id) : nullptr;
-                                if (stop.stop_requested() || !doc || !doc->editor || !doc->editor->loaded ||
-                                    doc->editor->openSerial != serial || doc->editor->session.ContentState() != revision)
-                                    throw std::runtime_error("Tab changed or closed; start a new turn to read its current contents");
-                                auto& session = doc->editor->session;
-                                chat::TabSnapshot result{session.TextUtf8()};
-                                for (auto item : session.RenderModel().outline.flat_items())
-                                    result.outline.emplace_back(item->level, item->title_plain_text);
-                                return result;
-                            });
-                            auto result = task->get_future();
-                            if (!queue.TryEnqueue([task] { (*task)(); })) throw std::runtime_error("Window closed");
-                            while (result.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready)
-                                if (stop.stop_requested()) throw std::runtime_error("Cancelled");
-                            return result.get();
-                        };
-                    }
-                    snapshot.push_back(std::move(data));
+        BindChatDocuments(host, document->id);
+        host.reviewChanged = [window, chatId = document->chatId, id = document->id](bool pendingChanged) {
+            if (auto main = window.get(); main && !main->windowClosed) {
+                if (pendingChanged) {
+                    main->UpdateDocumentTab(id);
+                    main->RefreshChatReview(chatId);
                 }
+                main->RefreshInlineReview(id);
             }
-            std::unordered_map<std::string, unsigned> counts;
-            for (auto const& tab : snapshot) ++counts[tab.title];
-            for (auto& tab : snapshot) {
-                if (counts.at(tab.title) > 1) tab.title += " (#" + std::to_string(tab.documentId) + ")";
-            }
-            return snapshot;
+        };
+        host.reveal = [window, id = document->id](bool focus) {
+            if (auto main = window.get()) main->ShowAgentChange(id, focus);
         };
         host.currentFolder = [window] {
             if (auto main = window.get()) return main->folderExplorer.RootPath();
@@ -294,7 +325,17 @@ namespace winrt::Folia::implementation {
         agentChatViews.insert(std::move(page));
     }
 
+    std::shared_ptr<chat::ChatView> MainWindow::AgentPageFor(std::shared_ptr<WorkspaceDocument> const& document) {
+        if (!document || document->kind != WorkspaceTabKind::Chat) return {};
+        if (auto found = agentChatViews.find(document->id); found != agentChatViews.end()) return found->second;
+        auto page = chat::ChatView::Create(chat::LoadConversation(document->chatId), ChatHostFor(document), themeProfile,
+            appSettings.media, appSettings.textLayouts.chat);
+        agentChatViews.emplace(document->id, page);
+        return page;
+    }
+
     void MainWindow::UpdateAgentChatPages() {
+        UpdateInlineEdit();
         auto assign = [](ContentControl const& host, std::shared_ptr<chat::ChatView> const& view) {
             auto desired = view ? view->Element().as<Windows::Foundation::IInspectable>() : nullptr;
             if (host.Content() != desired) host.Content(desired);
@@ -304,17 +345,9 @@ namespace winrt::Folia::implementation {
         auto active = workspaceDocuments.Active();
         auto passiveView = editorGroups.Find(editorGroups.Selected(OtherEditorGroup(editorGroups.ActiveGroup())));
         auto passive = passiveView ? workspaceDocuments.Find(passiveView->document) : nullptr;
-        auto getView = [&](std::shared_ptr<WorkspaceDocument> const& document) -> std::shared_ptr<chat::ChatView> {
-            if (!document || document->kind != WorkspaceTabKind::Chat) return {};
-            if (auto found = agentChatViews.find(document->id); found != agentChatViews.end()) return found->second;
-            auto result = chat::ChatView::Create(chat::LoadConversation(document->chatId), ChatHostFor(document), themeProfile,
-                appSettings.media, appSettings.textLayouts.chat);
-            agentChatViews.emplace(document->id, result);
-            return result;
-        };
         try {
-            auto activePage = getView(active);
-            auto passivePage = getView(passive);
+            auto activePage = AgentPageFor(active);
+            auto passivePage = AgentPageFor(passive);
             if (activePage) activePage->ShowSplit(!editorGroups.IsSplit());
             if (passivePage) passivePage->ShowSplit(false);
             auto front = AgentChatHost();
@@ -336,15 +369,22 @@ namespace winrt::Folia::implementation {
     }
 
     void MainWindow::UpdateAgentChatTheme() {
+        UpdateInlineEdit(true);
         for (auto const& [_, chat] : agentChatViews) chat->SetTheme(themeProfile);
     }
 
     void MainWindow::UpdateAgentChatMedia() {
+        UpdateInlineEdit(true);
         for (auto const& [_, chat] : agentChatViews) chat->SetMediaDisplaySettings(appSettings.media);
     }
 
     void MainWindow::ReleaseClosedAgentChats() {
-        std::erase_if(agentChatViews, [&](auto const& item) { return !workspaceDocuments.Find(item.first); });
+        ReleaseInlineEdits();
+        std::erase_if(agentChatViews, [&](auto const& item) {
+            if (workspaceDocuments.Find(item.first)) return false;
+            item.second->Stop();
+            return true;
+        });
         if (agentChatViews.empty() && workspaceDocuments.Active()->kind != WorkspaceTabKind::Chat) {
             AgentChatHost().Content(nullptr);
             AgentChatHost().Visibility(Visibility::Collapsed);

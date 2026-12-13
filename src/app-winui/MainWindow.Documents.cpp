@@ -29,7 +29,8 @@ namespace winrt::Folia::implementation {
         if (!doc->editor->loaded) LoadWorkspaceDocument(doc);
     }
 
-    void MainWindow::AttachDocumentController(std::shared_ptr<winrt::Folia::WorkspaceDocument> const& document) {
+    void MainWindow::AttachDocumentController(std::shared_ptr<winrt::Folia::WorkspaceDocument> const& document,
+        std::optional<EditorDocumentController::InitialContent> initial) {
         auto weak = get_weak();
         auto id = document->id;
         auto active = [weak, id]() -> winrt::com_ptr<MainWindow> {
@@ -84,7 +85,7 @@ namespace winrt::Folia::implementation {
         }
         editor.presenter = WindowHandle();
         if (editor.controllerAttached) editor.controller.RebindPresentation(std::move(presentation));
-        else editor.controller.Attach(editor.session, std::move(presentation));
+        else editor.controller.Attach(editor.session, std::move(presentation), initial);
         editor.controller.SetSaveDialogs([weak, id]() -> Windows::Foundation::IAsyncOperation<ContentDialogResult> {
             if (auto window = weak.get()) co_return co_await window->ConfirmUnsavedChangesAsync(id);
             co_return ContentDialogResult::None;

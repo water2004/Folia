@@ -29,7 +29,7 @@
 #include "workspace/TabDragPresentation.h"
 #include "workspace/WorkspaceSidebarMotion.h"
 
-namespace winrt::Folia::chat { class ChatView; struct ViewHost; }
+namespace winrt::Folia::chat { class ChatView; enum class InlineAction; struct ViewHost; struct OpenTab; }
 namespace winrt::Folia { class PrintView; struct EditorPrintSource; class ReadingView; }
 
 namespace winrt::Folia::implementation
@@ -60,6 +60,7 @@ namespace winrt::Folia::implementation
         }
         friend struct WorkspaceWindowTestAccess;
         friend struct AgentChatWindowTestAccess;
+        friend struct AgentDocumentHostTestAccess;
         friend struct CompletionWindowTestAccess;
         friend struct TextInputWindowTestAccess;
         friend struct App;
@@ -100,7 +101,8 @@ namespace winrt::Folia::implementation
         void RevealTabWindow();
         void AttachControllers();
         void ClaimDocumentPresentation();
-        void AttachDocumentController(std::shared_ptr<winrt::Folia::WorkspaceDocument> const& document);
+        void AttachDocumentController(std::shared_ptr<winrt::Folia::WorkspaceDocument> const& document,
+            std::optional<EditorDocumentController::InitialContent> initial = {});
         winrt::Folia::EditorSession& editorSession() noexcept;
         winrt::Folia::EditorDocumentController& documentController() noexcept;
         bool HasActiveEditor() const noexcept { return bool(workspaceDocuments.Active()->editor); }
@@ -177,6 +179,32 @@ namespace winrt::Folia::implementation
         void SelectChatListItem(std::string const& id);
         void OpenAgentChat(std::string id = {}, WorkspaceOpenMode mode = WorkspaceOpenMode::Preview);
         chat::ViewHost ChatHostFor(std::shared_ptr<WorkspaceDocument> const& document);
+        std::shared_ptr<chat::ChatView> AgentPageFor(std::shared_ptr<WorkspaceDocument> const& document);
+        std::shared_ptr<chat::ChatView> OpenAgentBeside();
+        bool RevealAgentEdit(std::uint64_t chatId, std::uint64_t documentId, std::uint64_t revision,
+            std::size_t firstByte, std::size_t lastByte);
+        struct InlineWorkspace;
+        std::shared_ptr<InlineWorkspace> inlineWorkspace;
+        void RegisterAgentEditing();
+        void BeginInlineEdit();
+        void ShowInlineEdit(std::uint64_t documentId, std::uint64_t chatId, bool focus);
+        void PositionInlineEdit();
+        bool InInlineEdit(Windows::Foundation::IInspectable const& source) const;
+        void ShowAgentChange(std::uint64_t chatId, bool focus);
+        void InlineAction(chat::InlineAction action);
+        void UpdateInlineEdit(bool appearance = false);
+        void RefreshInlineReview(std::uint64_t chatId);
+        bool NavigateEdit(int direction);
+        bool InlinePending(std::uint64_t id) const;
+        void ReleaseInlineEdits();
+        Windows::Foundation::IAsyncOperation<bool> ConfirmDiscardEditsAsync();
+        bool ChatReviewPending(std::uint64_t id) const;
+        void RefreshChatReview(std::string const& chatId);
+        EditorGroup ChatDocumentGroup(std::uint64_t chatId) const;
+        void BindChatDocuments(chat::ViewHost& host, std::uint64_t chatId);
+        static bool AgentDocumentReady(std::shared_ptr<WorkspaceDocument> const& document);
+        chat::OpenTab ChatDocumentFor(WorkspaceDocument const& document);
+        void RefreshEditedDocument(std::uint64_t id, folia::TextSelection const& previous);
         void TakeChatPage(MainWindow& source, std::shared_ptr<WorkspaceDocument> const& document);
         void UpdateAgentChatPages();
         void UpdateAgentChatTheme();
@@ -196,7 +224,9 @@ namespace winrt::Folia::implementation
         bool DispatchApplicationAction(std::string_view action);
         void RegisterApplicationShortcuts();
         winrt::fire_and_forget CloseDocumentAsync(std::uint64_t id);
-        winrt::fire_and_forget CloseEditorViewAsync(std::uint64_t view);
+        enum class TabCloseReason { Close, DeleteConversation };
+        winrt::fire_and_forget CloseEditorViewAsync(std::uint64_t view, TabCloseReason reason = TabCloseReason::Close);
+        Windows::Foundation::IAsyncOperation<bool> ConfirmChatCloseAsync(std::uint64_t id);
         void RegisterWindowHandlers();
         void RegisterFileDrops();
         winrt::fire_and_forget DropWorkspaceFiles(Microsoft::UI::Xaml::DragEventArgs args, EditorGroup group);
@@ -206,7 +236,7 @@ namespace winrt::Folia::implementation
         void InitializeEditorSurface();
         void InitializeTextInput();
         void LocalizeShell();
-        winrt::hstring LocalizedDocumentName();
+        static winrt::hstring LocalizedDocumentName(WorkspaceDocument const& document);
         void ResizeEditorSurface(double width, double height);
         void RenderEditorSurface();
         void UpdateTheme();

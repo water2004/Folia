@@ -357,6 +357,15 @@
     <ClCompile Include="MainWindow.Agent.cpp">
       <Filter>Application Shell</Filter>
     </ClCompile>
+    <ClCompile Include="MainWindow.AgentDocuments.cpp">
+      <Filter>Application Shell</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow.AgentSide.cpp">
+      <Filter>Application Shell</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow.AgentInline.cpp">
+      <Filter>Application Shell</Filter>
+    </ClCompile>
     <ClCompile Include="MainWindow.Print.cpp">
       <Filter>Application Shell</Filter>
     </ClCompile>

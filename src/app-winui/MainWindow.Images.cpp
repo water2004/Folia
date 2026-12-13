@@ -16,6 +16,7 @@ namespace winrt::Folia::implementation {
         EditorPane().Visibility(ActiveReadingView() ? Visibility::Collapsed : editorVisibility);
         CharacterCountText().Visibility(editorVisibility);
         SourceModeButton().Visibility(editorVisibility);
+        AgentEditButton().Visibility(editorVisibility);
         ReadingTextLayoutButton().Visibility(editorVisibility);
         EncodingButton().Visibility(editorVisibility);
         ImagePreviewPane().Visibility(workspaceDocuments.Active()->kind == WorkspaceTabKind::Image ? Visibility::Visible : Visibility::Collapsed);

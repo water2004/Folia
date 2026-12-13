@@ -33,7 +33,72 @@ namespace winrt::Folia::chat {
         : conversation_(std::move(conversation)), host_(std::move(host)) {}
 
     ChatView::~ChatView() {
+        edits_->changed = {};
+        Stop();
+    }
+
+    void ChatView::Stop() noexcept {
         cancellation_.request_stop();
+        editGrant_.request_stop();
+        edits_->Stop();
+    }
+
+    void ChatView::ConnectReview() {
+        edits_->changed = [weak = weak_from_this()] {
+            if (auto self = weak.lock()) self->ReviewChanged();
+        };
+        review_.act = [weak = weak_from_this()](ReviewAction action, std::size_t file, std::size_t change) {
+            auto self = weak.lock();
+            if (!self) return;
+            auto edits = self->edits_;
+            if (action == ReviewAction::Keep || action == ReviewAction::Revert)
+                edits->Resolve(file, change, action == ReviewAction::Keep);
+            else if (edits->Select(file, change) && self->host_.reveal)
+                self->host_.reveal(action == ReviewAction::Rewrite);
+        };
+    }
+
+    bool ChatView::ContinueEditing(std::shared_ptr<EditSession> const& incoming, hstring const& draft) {
+        if (busy_ || edits_->Busy() || incoming->Busy()) return false;
+        if (!edits_->Incorporate(*incoming)) return false;
+        if (!draft.empty()) {
+            auto text = input_.Text();
+            if (!text.empty()) text = text + L"\n\n";
+            input_.Text(text + draft);
+            input_.SelectionStart(static_cast<int>(input_.Text().size()));
+        }
+        KeepPreview();
+        input_.Focus(FocusState::Programmatic);
+        return true;
+    }
+
+    void ChatView::ReviewChanged() noexcept {
+        try {
+            const bool pending = review_.Pending();
+            review_.Refresh(edits_->Files(), edits_->File(), edits_->Change(), edits_->Busy());
+            if (edits_->Pending()) SizeReview();
+            if (pending != edits_->Pending()) {
+                if (edits_->Pending()) allowDirectEdits_ = false;
+                ArrangeComposer();
+                RefreshAccessLabel();
+            }
+            if (!edits_->Error().empty()) Report(edits_->Error());
+            else if (pending && !busy_ && lastReviewError_) Report({});
+            lastReviewError_ = !edits_->Error().empty();
+            send_.IsEnabled(!edits_->Busy());
+            accessChip_.IsEnabled(!edits_->Busy());
+            if (host_.reviewChanged) host_.reviewChanged(pending != edits_->Pending());
+        } catch (...) { ::OutputDebugStringW(L"Folia: review indicators unavailable.\n"); }
+    }
+
+    void ChatView::SizeReview() {
+        if (!review_.Pending()) return;
+        const auto viewport = root_.ActualHeight() - transcript_->Header().ActualHeight();
+        const auto available = viewport - composer_.Margin().Bottom - inputCard_.ActualHeight() - composer_.Spacing();
+        // Leave some of the preceding reply visible. On short screens the
+        // review takes priority, and its own diff scrolls inside the card.
+        const auto conversation = std::clamp(available - 230., 0., viewport > 0 ? viewport * .25 : 0.);
+        review_.SetMaxHeight((std::max)(0., available - conversation));
     }
 
     std::shared_ptr<ChatView> ChatView::Create(Conversation conversation, ViewHost host, folia::ThemeProfile const& theme,
@@ -45,6 +110,7 @@ namespace winrt::Folia::chat {
 
     void ChatView::SetTheme(folia::ThemeProfile const& theme) {
         palette_.Apply(theme.colors);
+        review_.SetTheme(palette_);
         modelPicker_->SetPalette(palette_);
         transcript_->SetTheme(theme);
         if (textLayout_) textLayout_->SetTheme(theme);
@@ -86,10 +152,20 @@ namespace winrt::Folia::chat {
         status_.Style(ui::ResourceStyle(L"SettingsHintTextStyle"));
         Report({});
         composer_.Children().Append(status_);
-        Border card;
-        card.Style(ui::ResourceStyle(L"ChatComposerCardStyle"));
-        StackPanel editor;
-        editor.Spacing(3);
+        ConnectReview();
+        review_.SetTheme(palette_);
+        auto resize = [weak](auto const&, auto const&) {
+            if (auto view = weak.lock()) view->SizeReview();
+        };
+        root_.SizeChanged(resize);
+        transcript_->Header().SizeChanged(resize);
+        inputCard_.SizeChanged(resize);
+        composer_.Children().Append(review_.Element());
+        inputCard_.Style(ui::ResourceStyle(L"ChatComposerCardStyle"));
+        Grid editor;
+        Rows(editor, {false, false, false});
+        Columns(editor, {true, false});
+        editor.RowSpacing(3);
         input_.Style(ui::ResourceStyle(L"ChatComposerInputStyle"));
         auto clear = Microsoft::UI::Xaml::Media::SolidColorBrush(Microsoft::UI::Colors::Transparent());
         for (auto key : {L"TextControlBackground", L"TextControlBackgroundPointerOver", L"TextControlBackgroundFocused",
@@ -112,8 +188,9 @@ namespace winrt::Folia::chat {
         });
         extras_->imageAdded = [weak] { if (auto view = weak.lock()) view->KeepPreview(); };
         extras_->command = [weak](auto const& name) { if (auto self = weak.lock()) self->Command(name); };
-        editor.Children().Append(extras_->Element());
-        editor.Children().Append(input_);
+        Put(editor, extras_->Element(), 0);
+        Grid::SetColumnSpan(extras_->Element(), 2);
+        Put(editor, input_, 1);
         input_.TextCompositionStarted([weak](auto const&, auto const&) { if (auto view = weak.lock()) view->composing_ = true; });
         input_.TextCompositionEnded([weak](auto const&, auto const&) { if (auto view = weak.lock()) view->composing_ = false; });
         input_.PreviewKeyDown([weak](auto const&, Input::KeyRoutedEventArgs const& args) {
@@ -124,7 +201,7 @@ namespace winrt::Folia::chat {
             using Windows::UI::Core::CoreVirtualKeyStates;
             if (static_cast<unsigned>(shift) & static_cast<unsigned>(CoreVirtualKeyStates::Down)) return;
             if (view->extras_->HandleKey(args.Key())) { args.Handled(true); return; }
-            if (args.Key() == VirtualKey::Enter) {
+            if (!view->busy_ && args.Key() == VirtualKey::Enter) {
                 args.Handled(true);
                 view->Send();
             }
@@ -154,6 +231,7 @@ namespace winrt::Folia::chat {
         mention_.Flyout(attachments);
         Put(bar_, mention_, 0);
         accessChip_.Style(ui::ResourceStyle(L"ChatActionStyle"));
+        accessChip_.Name(L"ChatAccessButton");
         accessLabel_.Style(ui::ResourceStyle(L"ChatModelPickerSecondaryLabelStyle"));
         accessLabel_.FontSize(12);
         accessLabel_.TextTrimming(TextTrimming::CharacterEllipsis);
@@ -220,6 +298,7 @@ namespace winrt::Folia::chat {
         Put(transcript_->Header(), split_, 0, 5);
         SetTextLayout(layout);
         openTabs_.Text(Localize(L"ChatAllowOpenTabs"));
+        web_.Name(L"ChatWebSearch");
         for (auto const& [button, icon, key] : {std::tuple{stop_, WorkspaceIcon::Stop, L"ChatStop"},
             std::tuple{send_, WorkspaceIcon::Send, L"ChatSend"}}) {
             button.Style(ui::ResourceStyle(L"ChatSendStyle"));
@@ -231,9 +310,10 @@ namespace winrt::Folia::chat {
         SetHint(send_, Localize(L"ChatSendKeys"));
         Put(bar_, stop_, 0, 4);
         Put(bar_, send_, 0, 4);
-        editor.Children().Append(bar_);
-        card.Child(editor);
-        composer_.Children().Append(card);
+        Put(editor, bar_, 2);
+        Grid::SetColumnSpan(bar_, 2);
+        inputCard_.Child(editor);
+        composer_.Children().Append(inputCard_);
         Put(root_, composer_, 0);
         composer_.SizeChanged([weak](auto const&, auto const& args) {
             if (auto view = weak.lock()) {
@@ -247,7 +327,12 @@ namespace winrt::Folia::chat {
         openTabs_.IsChecked(conversation_.openTabs);
         web_.IsChecked(conversation_.search);
         SetFolder(conversation_.folder);
-        openTabs_.Click(click(&ChatView::SaveOptions));
+        openTabs_.Click([weak](auto const&, auto const&) {
+            if (auto self = weak.lock(); self && !self->busy_) {
+                self->allowDirectEdits_ = false;
+                self->SaveOptions();
+            }
+        });
         web_.Click([weak](auto const&, auto const&) {
             if (auto view = weak.lock(); view && !view->busy_) {
                 view->conversation_.search = view->web_.IsChecked();
@@ -263,7 +348,7 @@ namespace winrt::Folia::chat {
         });
         send_.Click(click(&ChatView::Send));
         stop_.Click([weak](auto const&, auto const&) {
-            if (auto view = weak.lock()) view->cancellation_.request_stop();
+            if (auto view = weak.lock()) view->CancelTurn();
         });
         RefreshProfiles();
         RefreshAccessLabel();
@@ -321,8 +406,17 @@ namespace winrt::Folia::chat {
 
     void ChatView::RefreshAccessLabel() {
         auto const& folder = conversation_.folder;
-        accessLabel_.Text(folder.empty() ? Localize(openTabs_.IsChecked() ? L"ChatOpenTabs" : L"ChatAccess")
-            : hstring(folder.filename().empty() ? folder.native() : folder.filename().native()));
+        auto label = Localize(conversation_.readOnly ? L"ChatModeRead" :
+            allowDirectEdits_ && !edits_->Pending() ? L"ChatModeDirect" : L"ChatModeReview");
+        auto hint = label + L"\n" + Localize(openTabs_.IsChecked() ? L"ChatOpenTabs" : L"ChatMentionsOnly");
+        if (!folder.empty()) {
+            hint = hint + L"\n" + hstring(folder.native());
+            label = label + L" · " + hstring(folder.filename().empty() ? folder.native() : folder.filename().native());
+        }
+        accessLabel_.Text(label);
+        accessLabel_.Foreground(allowDirectEdits_ ? palette_.accent : palette_.muted);
+        SetHint(accessChip_, hint);
+        Automation::AutomationProperties::SetName(accessChip_, Localize(L"ChatAccess") + L" · " + label);
     }
 
     void ChatView::UpdateUsage() {
@@ -348,7 +442,7 @@ namespace winrt::Folia::chat {
     }
 
     void ChatView::ArrangeComposer() {
-        bool empty = transcript_->Empty();
+        bool empty = transcript_->Empty() && !edits_->Pending();
         empty_.Visibility(empty ? Visibility::Visible : Visibility::Collapsed);
         composer_.VerticalAlignment(empty ? VerticalAlignment::Center : VerticalAlignment::Bottom);
     }
@@ -367,17 +461,49 @@ namespace winrt::Folia::chat {
 
     void ChatView::SetFolder(std::filesystem::path path) {
         if (busy_) return;
+        if (conversation_.folder != path) allowDirectEdits_ = false;
         conversation_.folder = std::move(path);
+        BuildAccessMenu();
+    }
+
+    void ChatView::BuildAccessMenu() {
         auto const& folder = conversation_.folder;
         if (auto previous = accessChip_.Flyout().try_as<MenuFlyout>()) previous.Items().Clear();
         MenuFlyout menu;
+        menu.Placement(Primitives::FlyoutPlacementMode::TopEdgeAlignedLeft);
+        const auto weak = weak_from_this();
+        RadioMenuFlyoutItem read, review, direct;
+        auto mode = [&](RadioMenuFlyoutItem const& item, wchar_t const* key, bool readOnly, bool automatic) {
+            item.Text(Localize(key));
+            item.GroupName(to_hstring(conversation_.id));
+            item.Click([weak, readOnly, automatic](auto const&, auto const&) {
+                if (auto self = weak.lock(); self && !self->busy_) {
+                    self->conversation_.readOnly = readOnly;
+                    self->allowDirectEdits_ = automatic;
+                    self->SaveOptions();
+                }
+            });
+            menu.Items().Append(item);
+        };
+        mode(read, L"ChatModeRead", true, false);
+        mode(review, L"ChatReviewEach", false, false);
+        mode(direct, L"ChatDirectSession", false, true);
+        menu.Opening([weak, read, review, direct](auto const&, auto const&) {
+            if (auto self = weak.lock()) {
+                direct.IsEnabled(!self->edits_->Pending());
+                read.IsChecked(self->conversation_.readOnly);
+                review.IsChecked(!self->conversation_.readOnly && !self->allowDirectEdits_);
+                direct.IsChecked(self->allowDirectEdits_);
+            }
+        });
+        menu.Items().Append(MenuFlyoutSeparator());
         menu.Items().Append(openTabs_);
         MenuFlyoutSubItem workspace;
         workspace.Text(folder.empty() ? Localize(L"ChatWorkspace") : hstring(folder.native()));
         menu.Items().Append(workspace);
+        menu.Items().Append(MenuFlyoutSeparator());
         menu.Items().Append(web_);
         menu.Items().Append(readPages_);
-        const auto weak = weak_from_this();
         auto add = [&](wchar_t const* label, auto action) {
             MenuFlyoutItem item;
             item.Text(Localize(label));
@@ -420,6 +546,7 @@ namespace winrt::Folia::chat {
 
     void ChatView::SetBusy(bool busy) {
         busy_ = busy;
+        edits_->SetGenerating(busy);
         modelPicker_->SetEnabled(!busy);
         extras_->SetSending(busy);
         for (auto const& control : {accessChip_, mention_, send_}) control.IsEnabled(!busy);
@@ -434,7 +561,7 @@ namespace winrt::Folia::chat {
         if (name == "/new" && host_.newChat) host_.newChat();
         else if (name == "/model" && !busy_) modelPicker_->Open();
         else if (name == "/access" && !busy_) accessChip_.Flyout().ShowAt(accessChip_);
-        else if (name == "/compact" && !busy_) CompactContext();
+        else if (name == "/compact" && !busy_ && !edits_->Busy()) CompactContext();
         else if (name == "/latest") transcript_->Latest();
     }
 

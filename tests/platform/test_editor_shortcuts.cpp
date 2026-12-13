@@ -80,6 +80,11 @@ suite editor_shortcut_tests = [] {
         expect(bindings[*resolved].action_id == action);
         expect(!find_editor_shortcut_conflict(bindings, gesture, EditorShortcutScope::Global, *resolved));
     };
+    check({EditorKey::I, true}, "format.emphasis");
+    check({EditorKey::I, false, false, true}, "agent.inline");
+    check({EditorKey::I, true, false, true}, "agent.beside");
+    check({EditorKey::F7}, "agent.next_edit");
+    check({EditorKey::F7, false, true}, "agent.previous_edit");
     check({EditorKey::N, true}, "file.new");
     check({EditorKey::O, true}, "file.open");
     check({EditorKey::O, true, true}, "file.open_folder");

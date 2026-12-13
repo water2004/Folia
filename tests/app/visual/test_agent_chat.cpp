@@ -1,6 +1,10 @@
 #include "pch.h"
 #include "app/support/TestPaths.h"
 #include "agent/ChatHints.h"
+#include "agent/ChatReplySurface.h"
+#include "agent/InlineEditPane.h"
+#include "agent/ChatEditReview.h"
+#include "agent/ChatFiles.h"
 #include "agent/ChatStore.h"
 #include "settings/storage/ModelCatalog.h"
 #include "storage/JsonRecords.h"
@@ -35,12 +39,19 @@ namespace winrt::Folia::implementation {
         static auto const& Theme(MainWindow* shell) { return shell->themeProfile; }
         static auto Media(MainWindow* shell) { return shell->appSettings.media; }
         static void SetMedia(MainWindow* shell, MediaDisplaySettings const& media) { shell->UpdateMediaSettings(media); }
+        static void Inline(MainWindow* shell) { shell->BeginInlineEdit(); }
+        static bool Undo(MainWindow* shell) { return shell->ExecuteEditorCommand(folia::Command{folia::CommandKind::Undo}); }
         static auto Host(MainWindow* shell) { return shell->AgentChatHost(); }
         static auto Sidebar(MainWindow* shell) { return shell->ChatList(); }
         static void RefreshSidebar(MainWindow* shell) { shell->RefreshChatList(); }
         static auto Active(MainWindow* shell) { return shell->workspaceDocuments.Active(); }
+        static bool Waiting(MainWindow* shell) { return shell->ChatReviewPending(Active(shell)->id); }
+        static void DiscardFixture(MainWindow* shell) { shell->closeApproved = true; }
         static void Open(MainWindow* shell, std::string id, WorkspaceOpenMode mode = WorkspaceOpenMode::Preview) {
             shell->OpenAgentChat(std::move(id), mode);
+        }
+        static auto LastTab(MainWindow* shell) {
+            return shell->workspaceDocuments.Find(shell->editorGroups.Views(shell->editorGroups.ActiveGroup()).back().document);
         }
         static auto TabCount(MainWindow* shell) { return shell->editorGroups.Views(shell->editorGroups.ActiveGroup()).size(); }
         static void KeepActive(MainWindow* shell) { shell->workspaceDocuments.Keep(Active(shell)->id); }
@@ -145,8 +156,87 @@ namespace {
     }
 
     suite agent_chat_tests = [] {
+        "inline editor preserves the draft and locks decisions while a request is pending"_test = [] {
+            using Action = chat::InlineAction;
+            auto window = visual_tests::Window();
+            auto shell = Access::Impl(window);
+            auto conversation = chat::NewConversation("Inline edit");
+            Access::Open(shell, conversation.id);
+            auto host = Access::Host(shell);
+            Pump([&] { return host.Content() != nullptr; });
+            auto previous = host.Content();
+            auto restore = wil::scope_exit([&] {
+                host.Content(previous);
+                Access::Close(shell);
+                chat::DeleteConversation(conversation.id);
+            });
+            auto appearance = std::make_shared<chat::ChatMarkdownAppearance>();
+            appearance->SetTheme(Access::Theme(shell));
+            chat::ChatPalette palette;
+            palette.Apply(appearance->theme.colors);
+            chat::InlineEditPane pane;
+            pane.SetAppearance(appearance, palette);
+            std::vector<Action> actions;
+            pane.act = [&](Action action) {
+                actions.push_back(action);
+                if (action == Action::Send || action == Action::Keep) pane.SetBusy(true);
+            };
+            pane.Display(L"Selection", {}, {}, false, false, 0, 0);
+            auto card = pane.Element();
+            card.MaxWidth(288);
+            card.MaxHeight(440);
+            host.Content(card);
+            Pump([&] { return card.IsLoaded() && card.ActualWidth() > 0; });
+            auto button = [&](wchar_t const* name) {
+                return Find<Button>(card, [&](auto const& item) { return item.Name() == name; });
+            };
+            auto send = button(L"InlineEditSend"), stop = button(L"InlineEditStop");
+            auto keep = button(L"InlineEditKeep"), revert = button(L"InlineEditRevert");
+            auto source = button(L"InlineEditSource"), compare = button(L"InlineEditCompare");
+            auto prev = button(L"InlineEditPrevious"), next = button(L"InlineEditNext");
+            auto versions = Find<Grid>(card, [](auto const& item) { return item.Name() == L"InlineEditVersions"; });
+            expect(versions.Visibility() == Visibility::Collapsed);
+            pane.Prompt(L"   ");
+            expect(!send.IsEnabled());
+            pane.Prompt(L"Check the equation");
+            Invoke(send);
+            Pump([&] { return !actions.empty(); });
+            expect(actions.back() == Action::Send && !send.IsEnabled() && stop.IsEnabled());
+            Invoke(stop);
+            Pump([&] { return actions.size() == 2; });
+            expect(actions.back() == Action::Stop && !stop.IsEnabled());
+            pane.SetBusy(false);
+
+            std::string original = "\\[\na^2+b^2=c\n\\]\n";
+            std::string revision = "\\[\na^2+b^2=c^2\n\\]\n";
+            pane.Display(L"Selection", original, revision, true, false, 0, 2);
+            Pump([&] { return versions.ActualHeight() > 0 && versions.RowDefinitions().Size() == 2; });
+            auto first = versions.Children().GetAt(0);
+            auto viewport = Find<ScrollViewer>(first, [](auto const&) { return true; });
+            auto paper = viewport.Content().as<Canvas>();
+            expect(!prev.IsEnabled() && next.IsEnabled());
+            Invoke(source);
+            Pump([&] { return viewport.Content().try_as<TextBlock>() != nullptr; });
+            expect(winrt::to_string(viewport.Content().as<TextBlock>().Text()) == original);
+            Invoke(source);
+            Pump([&] { return viewport.Content() == paper; });
+            Invoke(compare);
+            Pump([&] { return actions.size() == 3; });
+            expect(actions.back() == Action::Compare);
+            pane.Display(L"Selection", original, revision, true, true, 1, 2);
+            card.MaxWidth(650);
+            card.Width(650);
+            Pump([&] { return versions.ColumnDefinitions().Size() == 2; });
+            expect(prev.IsEnabled() && !next.IsEnabled());
+            expect(pane.Prompt() == L"Check the equation" && !send.IsEnabled());
+            Invoke(keep);
+            Pump([&] { return actions.size() == 4; });
+            expect(actions.back() == Action::Keep && !keep.IsEnabled() && !revert.IsEnabled() && !prev.IsEnabled());
+        };
+
         "toolbar and settings apply separate reading and chat text layouts"_test = [] {
             auto window = visual_tests::Window();
+            auto originalSize = window.AppWindow().Size();
             auto shell = Access::Impl(window);
             auto original = Access::Layouts(shell);
             auto theme = Access::ThemeId(shell);
@@ -155,6 +245,7 @@ namespace {
                 chat::DeleteConversation(conversation.id);
                 Access::ResetLayouts(shell, original);
                 if (theme != Access::ThemeId(shell)) Access::ThemeId(shell, theme);
+                window.AppWindow().Resize(originalSize);
             });
             Access::ResetLayouts(shell, {});
             window.AppWindow().Resize({1500, 980});
@@ -340,7 +431,8 @@ namespace {
             std::ofstream(file, std::ios::binary) << std::string(2999, 'a') << "你好";
             chat::ChatTranscript::Documents docs;
             auto tools = chat::MakeTools(std::nullopt, folder, [&](auto const& ref) { docs.push_back(ref); });
-            expect(tools.size() == 4_u);
+            expect(tools.size() == 5_u);
+            expect(tools.at(4).definition.name == "search_workspace");
             auto directory = tools[0].invoke(Json::object(), {});
             expect(directory["entries"][0]["name"] == "test.md");
             auto page = tools[1].invoke(Json{{"path", "test.md"}}, {});
@@ -349,12 +441,21 @@ namespace {
             expect(next["text"] == "你好");
             auto hits = tools[2].invoke(Json{{"path", "test.md"}, {"query", "你好"}}, {});
             expect(hits["matches"].at(0)["offset"].get<std::size_t>() == 2999_u);
+            auto across = tools[4].invoke(Json{{"query", "你好"}}, {});
+            if (across.at("matches").empty() && !across.at("next_cursor").is_null())
+                across = tools[4].invoke(Json{{"query", "你好"}, {"cursor", across.at("next_cursor")}}, {});
+            if (expect(across.at("matches").size() == 1_u)) {
+                auto const& hit = across.at("matches").front();
+                expect(hit.at("path") == "test.md" && hit.at("offset") == 2999);
+                expect(hit.at("snippet").get<std::string>().contains("你好"));
+                expect(hit.at("link") == hits.at("matches").front().at("link"));
+            }
             auto uri = page.at("link").get<std::string>();
             auto target = chat::ResolveDocumentLink(hits.at("matches")[0].at("link").get<std::string>(), docs);
             expect(docs.size() == 1_u && target.has_value());
             if (target) {
                 expect(target->location.kind == EditorSourceLocation::Kind::Utf8Byte && target->location.value == 2999_u);
-                expect(target->document.path == winrt::to_string(winrt::hstring(file.native())));
+                expect(std::filesystem::equivalent(file, std::wstring(winrt::to_hstring(target->document.path))));
             }
             auto linked = tools[3].invoke(Json{{"path", "test.md"}, {"line", 3}}, {});
             expect(linked.at("link") == uri + "#L3");
@@ -998,6 +1099,134 @@ namespace {
             Access::CloseId(shell, secondTab->id);
         };
 
+        "agent edit activity preserves decisions, excerpts and document links after interruption"_test = [] {
+            using enum folia::ai::agent::ProgressKind;
+            using folia::ai::agent::EditReceipt;
+            auto shell = Access::Impl(visual_tests::Window());
+            auto conversation = chat::NewConversation("Review edits");
+            Access::Open(shell, conversation.id);
+            auto host = Access::Host(shell);
+            auto old = host.Content();
+            auto cleanup = wil::scope_exit([&] { host.Content(old); Access::Close(shell); chat::DeleteConversation(conversation.id); });
+            auto view = chat::ChatTranscript::Create(conversation.id, Access::Theme(shell), {});
+            host.Content(view->Element());
+            chat::Entry reply{folia::ai::MessageRole::Assistant};
+            reply.interrupted = true;
+            reply.documents.push_back({"notes-tab", {}, records::NewId()});
+            auto link = "folia-doc:" + reply.documents.front().token + "#L4";
+            reply.activities = {
+                {"create_document", "Draft", true, {}, false, EditReceipt{true}},
+                {"edit_workspace_file", "other.md", true, "Text changed."},
+                {"edit_open_tab", "notes.md", false, "@@ -4 +4,2 @@\n-old\n+new\n+next", false, EditReceipt{false, 2, 1, link}}};
+            view->Begin();
+            view->AddReference(reply.documents.front());
+            auto summary = [&] { return Find<Button>(host, [](auto const& item) { return item.Name() == L"ChatActivitySummary"; }); };
+            for (auto const& tool : reply.activities) {
+                auto action = tool.name + " " + tool.target;
+                view->Progress(Reading, winrt::to_hstring(action));
+                host.UpdateLayout();
+                if (!expect(summary() != nullptr)) return;
+                auto label = tool.name == "create_document" ? L"ChatActionCreateNow" : L"ChatActionEditNow";
+                expect(std::wstring_view(Automation::AutomationProperties::GetName(summary())).starts_with(Localize(label)));
+                // Interrupt progress delivery immediately after the final editor transaction.
+                if (&tool == &reply.activities.back()) break;
+                Json event{{"action", action}, {"failed", tool.failed}, {"detail", tool.detail}};
+                if (tool.edit) event["edit"] = folia::ai::agent::EncodeEditReceipt(*tool.edit);
+                view->Progress(ToolResult, winrt::to_hstring(event.dump()));
+                auto done = tool.edit ? L"ChatActionCreateRejected" : L"ChatActionEditFailed";
+                expect(std::wstring_view(Automation::AutomationProperties::GetName(summary())).starts_with(Localize(done)));
+            }
+            chat::AppendEntry(conversation.id, reply);
+            view->Finish();
+            auto check = [&] {
+                bool opened = false;
+                view->openDocument = [&](auto const& uri, auto const& docs) {
+                    opened = uri == link && docs == reply.documents;
+                };
+                auto disconnect = wil::scope_exit([&] { view->openDocument = {}; });
+                host.UpdateLayout();
+                auto button = summary();
+                if (!expect(button != nullptr)) return;
+                const auto name = Automation::AutomationProperties::GetName(button);
+                const std::wstring_view text(name);
+                expect(text.starts_with(Localize(L"ChatActionEditDone")));
+                expect(text.contains(L"notes.md") && text.contains(L"+2") && text.contains(L"−1"));
+                expect(text.contains(Localize(L"ChatActionCreateRejected")) && text.contains(Localize(L"ChatActionEditFailed")));
+                Invoke(button);
+                auto edited = Find<Button>(host, [](auto const& row) {
+                    return row.Name() == L"ChatActivityItem" &&
+                        std::wstring_view(Automation::AutomationProperties::GetName(row)).contains(L"notes.md");
+                });
+                if (!expect(edited != nullptr)) return;
+                Invoke(edited);
+                expect(Find<ListView>(host, [](auto const& list) { return list.Name() == L"ChatEditExcerpt"; }) != nullptr);
+                auto open = Find<Button>(host, [](auto const& item) { return item.Name() == L"ChatEditOpen"; });
+                if (!expect(open != nullptr)) return;
+                Invoke(open);
+                expect(opened);
+            };
+            check();
+            view = chat::ChatTranscript::Create(conversation.id, Access::Theme(shell), {});
+            host.Content(view->Element());
+            if (!expect(view->LastReply() && view->LastReply()->activities.size() == 3)) return;
+            expect(view->LastReply()->activities.back().detail == reply.activities.back().detail);
+            check();
+        };
+
+        "a failed journal write keeps the reply and edit shortcut and retries only local storage"_test = [] {
+            auto shell = Access::Impl(visual_tests::Window());
+            auto conversation = chat::NewConversation("Save recovery");
+            chat::AppendEntry(conversation.id, {folia::ai::MessageRole::User, "Revise the notes"});
+            Access::Open(shell, conversation.id);
+            auto host = Access::Host(shell);
+            auto old = host.Content();
+            auto cleanup = wil::scope_exit([&] {
+                host.Content(old);
+                Access::Close(shell);
+                chat::DeleteConversation(conversation.id);
+            });
+            auto view = chat::ChatTranscript::Create(conversation.id, Access::Theme(shell), {});
+            host.Content(view->Element());
+            int retries = 0;
+            view->retry = [&] { ++retries; };
+            chat::Entry entry{folia::ai::MessageRole::Assistant, "Revised"};
+            entry.interrupted = true;
+            entry.documents.push_back({"notes", {}, records::NewId()});
+            auto link = "folia-doc:" + entry.documents.front().token + "#B0";
+            entry.activities.push_back({"edit_open_tab", "Notes", false, "-a\n+b", false,
+                folia::ai::agent::EditReceipt{false, 1, 1, link}});
+            view->Begin();
+            view->Finish(std::move(entry));
+            auto action = [&](wchar_t const* key) {
+                return Find<Button>(host, [&](auto const& e) {
+                    return Automation::AutomationProperties::GetName(e) == Localize(key);
+                });
+            };
+            Pump([&] { return action(L"ChatRetrySave") != nullptr; });
+            expect(chat::LoadHistory(conversation.id).entries.size() == 1_u);
+            expect(view->LastReply() && view->LastReply()->markdown == "Revised");
+            expect(Find<Button>(host, [](auto const& e) { return e.Name() == L"ChatChangedFiles"; }) != nullptr);
+            {
+                auto log = records::Path(chat::storage::LogFolder(), conversation.id, L".jsonl");
+                wil::unique_hfile lock(CreateFileW(log.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+                if (!expect(static_cast<bool>(lock))) return;
+                Invoke(action(L"ChatRetrySave"));
+                Pump([&] {
+                    return Find<TextBlock>(host, [](auto const& e) { return e.Text() == Localize(L"ChatRetrySaveFailed"); }) != nullptr;
+                });
+                expect(view->LastReply() && view->LastReply()->markdown == "Revised" && retries == 0);
+                expect(action(L"ChatRetrySave") != nullptr);
+            }
+            Invoke(action(L"ChatRetrySave"));
+            Pump([&] { return action(L"ChatRetryReadOnly") != nullptr; });
+            expect(view->SavePendingReply() && retries == 0_i);
+            auto saved = chat::LoadHistory(conversation.id);
+            if (expect(saved.entries.size() == 2_u) &&
+                expect(!saved.entries.back().activities.empty() && saved.entries.back().activities.front().edit.has_value()))
+                expect(saved.entries.back().activities.front().edit->link == link);
+        };
+
         "agent split toolbar opens and revisits the cited line beside the chat"_test = [] {
             auto window = visual_tests::Window();
             auto shell = Access::Impl(window);
@@ -1046,6 +1275,123 @@ namespace {
             Access::CloseId(shell, id);
             if (Access::Split(shell)) Access::CloseRightView(shell);
             Pump([&] { return !Access::Split(shell); });
+        };
+
+        "inline edits transfer to the existing split chat and commit the selected occurrence once"_test = [] {
+            completion_tests::Server server(R"({"id":"revise","status":"completed","output":[{"type":"function_call",
+                "call_id":"range-1","name":"replace_selection","arguments":"{\"markdown\":\"**after**\"}"}]})", 200, false, "application/json");
+            models::ModelProfile draft{{}, "Inline selection test", server.baseUrl};
+            draft.models.push_back({{}, "Selection test", {}, "fixture"});
+            auto profile = models::SaveProfile(std::move(draft), std::nullopt);
+            auto conversation = chat::NewConversation("Inline review");
+            conversation.model = profile.models.front().id;
+            chat::SaveConversationOptions(conversation);
+            auto window = winrt::Folia::implementation::App::Current()->CreateMainWindow();
+            auto shell = Access::Impl(window);
+            auto cleanup = wil::scope_exit([&] {
+                Access::DiscardFixture(shell);
+                window.Close();
+                chat::DeleteConversation(conversation.id);
+                models::DeleteProfile(profile.id);
+            });
+            window.Activate();
+            auto root = window.Content().as<FrameworkElement>();
+            Pump([&] { return root.IsLoaded(); });
+            Access::Open(shell, conversation.id, WorkspaceOpenMode::Keep);
+            auto chatId = Access::Active(shell)->id;
+            auto host = Access::Host(shell);
+            Pump([&] { return host.Content() != nullptr && host.ActualWidth() > 0; });
+            auto split = Find<Button>(host, [](auto const& item) {
+                return Automation::AutomationProperties::GetName(item) == Localize(L"SplitEditor");
+            });
+            Invoke(split);
+            Pump([&] { return Access::Split(shell) && Access::Companion(shell) == chatId; });
+            auto document = Access::Active(shell);
+            auto& session = document->editor->session;
+            session.SetText(L"before and before");
+            auto begin = session.Selection().active;
+            begin.source_offset = 11;
+            auto end = begin;
+            end.source_offset += 6;
+            session.SetSelection(begin, end);
+            Access::Inline(shell);
+            auto button = [&](wchar_t const* name) {
+                return Find<Button>(root, [name](auto const& item) { return item.Name() == name; });
+            };
+            Pump([&] { return button(L"InlineEditSend") != nullptr; });
+            auto input = Find<TextBox>(root, [](auto const& t) { return t.Name() == L"InlineEditPrompt"; });
+            input.Text(L"Make this bold");
+            Invoke(button(L"InlineEditSend"));
+            Pump([&] { return button(L"InlineEditKeep").IsEnabled(); });
+            expect(session.DocumentSnapshotUtf8() == "before and before");
+            Capture(window, "edit-inline-review.png");
+            Invoke(button(L"InlineEditTransfer"));
+            Pump([&] { return Access::Active(shell)->id == chatId && Access::Waiting(shell); });
+            expect(Access::Companion(shell) == document->id);
+            expect(session.DocumentSnapshotUtf8() == "before and before");
+            Capture(window, "edit-side-review.png");
+            Invoke(button(L"ChatReviewKeepAll"));
+            Pump([&] { return !Access::Waiting(shell); });
+            expect(server.receivedRequests.load() == 1 && session.DocumentSnapshotUtf8() == "before and **after**");
+            Access::OpenReference(shell, chatId, document->referenceKey, {}, 1);
+            Pump([&] { return Access::Active(shell)->id == document->id; });
+            expect(Access::Undo(shell) && session.DocumentSnapshotUtf8() == "before and before");
+        };
+
+        "agent finishes a draft before review and preserves the next prompt when kept"_test = [] {
+            completion_tests::Server server(R"({"id":"create","status":"completed","output":[{"type":"function_call",
+                "call_id":"draft-1","name":"create_document","arguments":"{\"title\":\"Plan.md\",\"content\":\"# Plan\\n\"}"}]})",
+                200, false, "application/json", {}, 4096, {R"({"id":"done","status":"completed","output":[{"type":"message",
+                "role":"assistant","content":[{"type":"output_text","text":"Draft ready."}]}]})"});
+            models::ModelProfile draft{{}, "Draft review test", server.baseUrl};
+            draft.models.push_back({{}, "Draft test", {}, "fixture"});
+            auto profile = models::SaveProfile(std::move(draft), std::nullopt);
+            auto conversation = chat::NewConversation("Review draft");
+            conversation.model = profile.models.front().id;
+            conversation.openTabs = false;
+            chat::SaveConversationOptions(conversation);
+            conversation = chat::RenameConversation(conversation.id, "Review draft");
+            auto window = winrt::Folia::implementation::App::Current()->CreateMainWindow();
+            auto shell = Access::Impl(window);
+            auto cleanup = wil::scope_exit([&] {
+                Access::DiscardFixture(shell);
+                window.Close();
+                chat::DeleteConversation(conversation.id);
+                models::DeleteProfile(profile.id);
+            });
+            window.Activate();
+            Pump([&] { return window.Content().as<FrameworkElement>().IsLoaded(); });
+            Access::ShowSidebar(shell);
+            Access::Open(shell, conversation.id, WorkspaceOpenMode::Keep);
+            auto host = Access::Host(shell);
+            Pump([&] { return host.IsLoaded() && host.Content() && host.ActualWidth() > 0; });
+            auto before = Access::TabCount(shell);
+            auto input = Find<TextBox>(host, [](auto const& e) { return e.PlaceholderText() == Localize(L"ChatPrompt"); });
+            auto send = Find<Button>(host, [](auto const& e) {
+                return Automation::AutomationProperties::GetName(e) == Localize(L"ChatSend");
+            });
+            if (!expect(input != nullptr && send != nullptr)) return;
+            input.Text(L"Draft a plan in Plan.md.");
+            Invoke(send);
+            auto button = [&](wchar_t const* name) {
+                return Find<Button>(host, [name](auto const& e) { return e.Name() == name; });
+            };
+            Pump([&] {
+                auto keep = button(L"ChatReviewKeepAll");
+                return Access::Waiting(shell) && keep && keep.IsEnabled() && server.receivedRequests.load() == 2;
+            });
+            expect(Access::TabCount(shell) == before);
+            expect(input.MaxHeight() > input.MinHeight());
+            expect(button(L"ChatChangedFiles") == nullptr);
+            input.Text(L"Unsent follow-up");
+            Invoke(button(L"ChatReviewKeepAll"));
+            Pump([&] { return !Access::Waiting(shell); });
+            expect(Access::TabCount(shell) == before + 1 && input.Text() == L"Unsent follow-up");
+            expect(Access::Active(shell)->kind == WorkspaceTabKind::Chat);
+            expect(server.receivedRequests.load() == 2);
+            auto doc = Access::LastTab(shell);
+            expect(doc->path.empty() && doc->kept && doc->IsModified());
+            expect(doc->editor->session.DocumentSnapshotUtf8() == "# Plan\n");
         };
 
         "agent keeps a dropped reply inline, streams the retry and preserves a manual title"_test = [] {
@@ -1141,10 +1487,15 @@ namespace {
                 models::DeleteProfile(profile.id);
             });
             auto host = Access::Host(shell);
-            Pump([&] { return host.IsLoaded() && host.Content(); });
-            auto input = Find<TextBox>(host, [](auto const& field) { return field.PlaceholderText() == Localize(L"ChatPrompt"); });
-            auto send = Find<Button>(host, [](auto const& button) {
-                return Automation::AutomationProperties::GetName(button) == Localize(L"ChatSend");
+            TextBox input{nullptr};
+            Button send{nullptr};
+            Pump([&] {
+                host.UpdateLayout();
+                input = Find<TextBox>(host, [](auto const& field) { return field.PlaceholderText() == Localize(L"ChatPrompt"); });
+                send = Find<Button>(host, [](auto const& button) {
+                    return Automation::AutomationProperties::GetName(button) == Localize(L"ChatSend");
+                });
+                return input && send && input.IsLoaded() && send.IsLoaded();
             });
             expect(fatal(input && send));
             input.Text(L"Remember a decision.");
@@ -1313,12 +1664,14 @@ namespace {
                     plainIndex = static_cast<int>(index);
             }
             auto access = Find<Button>(host, [](auto const& button) {
-                return Automation::AutomationProperties::GetName(button) == Localize(L"ChatAccess");
+                return button.Name() == L"ChatAccessButton";
             });
             if (!expect(access != nullptr)) return;
             expect(static_cast<bool>(access.Content().try_as<TextBlock>())) << "permissions chip displays just its text label";
             auto accessMenu = access.Flyout().as<MenuFlyout>();
-            auto allowSearch = accessMenu.Items().GetAt(2).as<ToggleMenuFlyoutItem>();
+            ToggleMenuFlyoutItem allowSearch{nullptr};
+            for (auto const& item : accessMenu.Items())
+                if (item.Name() == L"ChatWebSearch") allowSearch = item.as<ToggleMenuFlyoutItem>();
             if (!expect(plainIndex >= 0 && allowSearch)) return;
             modelList.SelectedIndex(plainIndex);
             expect(!allowSearch.IsEnabled() && !allowSearch.IsChecked());

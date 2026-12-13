@@ -6,6 +6,7 @@ namespace winrt::Folia::implementation {
     namespace {
         bool IsApplicationAction(std::string_view action) {
             static constexpr std::array actions{
+                "agent.inline", "agent.beside", "agent.next_edit", "agent.previous_edit",
                 "file.new", "file.open", "file.open_folder", "file.save", "file.save_as", "file.close",
                 "file.export_pdf", "file.reload", "search.find", "search.replace", "insert.image",
                 "view.source_mode", "view.next_tab", "view.previous_tab"};
@@ -25,7 +26,11 @@ namespace winrt::Folia::implementation {
             auto next = editorGroups.Replacement(SelectedEditorView(), action == "view.next_tab" ? 1 : -1);
             if (next && editorGroups.GroupOf(next) == editorGroups.ActiveGroup()) ActivateView(next);
         }
+        else if (action == "agent.next_edit") return NavigateEdit(1);
+        else if (action == "agent.previous_edit") return NavigateEdit(-1);
         else if (!HasActiveEditor()) return false;
+        else if (action == "agent.inline") BeginInlineEdit();
+        else if (action == "agent.beside") OpenAgentBeside();
         else if (action == "file.save") documentController().SaveDocument();
         else if (action == "file.save_as") documentController().SaveDocumentAs();
         else if (action == "file.export_pdf") OpenPrintTab();

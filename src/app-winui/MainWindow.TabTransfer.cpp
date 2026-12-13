@@ -43,6 +43,7 @@ namespace winrt::Folia::implementation {
         auto id = tab->document;
         if (!source->editorGroups.Find(unbox_value<std::uint64_t>(tab->item))) return false;
         auto document = source->workspaceDocuments.Find(id);
+        if (source->ChatReviewPending(id) || source->InlinePending(id)) return false;
         if (document && workspaceDocuments.Find(id) == document) return true;
         if (document && document->kind == WorkspaceTabKind::Settings && workspaceDocuments.FindSettings()) return false;
         if (document && document->kind == WorkspaceTabKind::Chat && workspaceDocuments.FindChat(document->chatId)) return false;

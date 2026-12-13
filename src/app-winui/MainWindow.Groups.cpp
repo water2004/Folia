@@ -68,6 +68,7 @@ namespace winrt::Folia::implementation {
     void MainWindow::RegisterEditorGroups() {
         RegisterPrintTabs();
         RegisterReadingMode();
+        RegisterAgentEditing();
         IconButton(SplitEditorButton(), WorkspaceIcon::SplitEditor, L"SplitEditor");
         IconButton(OtherDocumentMenu(), WorkspaceIcon::More, L"FileMenu");
         IconButton(OtherSourceMode(), WorkspaceIcon::Source, L"SourceMode");
@@ -120,7 +121,8 @@ namespace winrt::Folia::implementation {
             if (!SettingsActive()) FocusOtherGroup();
         }));
         OtherDocumentViewport().PointerPressed(WindowEvent([this](auto const&, Input::PointerRoutedEventArgs const& args) {
-            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
+            if (InInlineEdit(args.OriginalSource())) return;
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible || OtherAgentChatHost().Visibility() == Visibility::Visible) return;
             auto properties = args.GetCurrentPoint(OtherDocumentViewport()).Properties();
             for (auto node = args.OriginalSource().try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
                 if (node == OtherEditorScrollBar()) return;
@@ -128,15 +130,17 @@ namespace winrt::Folia::implementation {
             HandleEditorPointerPressed(args);
         }));
         OtherDocumentViewport().ContextRequested(WindowEvent([this](auto const&, Input::ContextRequestedEventArgs const& args) {
-            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
+            if (InInlineEdit(args.OriginalSource())) return;
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible || OtherAgentChatHost().Visibility() == Visibility::Visible) return;
             if (FocusOtherGroup()) ShowEditorContextMenu(args);
         }));
         OtherDocumentViewport().GotFocus(WindowEvent([this](auto const& sender, auto const&) {
-            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible || OtherAgentChatHost().Visibility() == Visibility::Visible) return;
             if (sender.template as<UIElement>().FocusState() == FocusState::Keyboard) FocusOtherGroup();
         }));
         OtherDocumentViewport().PointerWheelChanged(WindowEvent([this](auto const&, Input::PointerRoutedEventArgs const& args) {
-            if (OtherReadingModeHost().Visibility() == Visibility::Visible) return;
+            if (InInlineEdit(args.OriginalSource())) return;
+            if (OtherReadingModeHost().Visibility() == Visibility::Visible || OtherAgentChatHost().Visibility() == Visibility::Visible) return;
             auto group = OtherEditorGroup(editorGroups.ActiveGroup());
             auto view = editorGroups.Find(editorGroups.Selected(group));
             if (!view || !otherEditorRenderer || otherRenderedView != view->id) return;
@@ -296,11 +300,8 @@ namespace winrt::Folia::implementation {
         auto view = editorGroups.Find(editorGroups.Selected(OtherEditorGroup(editorGroups.ActiveGroup())));
         auto document = view ? workspaceDocuments.Find(view->document) : nullptr;
         if (!document || !OtherEditorSurface().IsLoaded()) return;
-        const bool settings = document->kind == WorkspaceTabKind::Settings;
         const bool image = document->kind == WorkspaceTabKind::Image;
-        auto name = document->kind == WorkspaceTabKind::Chat ? to_hstring(document->chatTitle)
-            : settings ? Localize(L"Settings") : document->path.empty()
-            ? Localize(L"UntitledMarkdown") : winrt::hstring(document->path.filename().c_str());
+        auto name = LocalizedDocumentName(*document);
         OtherToolbarFilename().Text(name);
         auto editor = document->editor.get();
         const auto editorVisibility = editor ? Visibility::Visible : Visibility::Collapsed;
@@ -310,6 +311,7 @@ namespace winrt::Folia::implementation {
         OtherCharacterCount().Visibility(editorVisibility);
         OtherEncoding().Visibility(editorVisibility);
         OtherSourceMode().Visibility(editorVisibility);
+        OtherAgentEditButton().Visibility(editorVisibility);
         OtherTextLayoutButton().Visibility(editorVisibility);
         OtherWorkspaceImage().Visibility(image ? Visibility::Visible : Visibility::Collapsed);
         if (image && document == workspaceDocuments.Active() && WorkspaceImage().Source()) {

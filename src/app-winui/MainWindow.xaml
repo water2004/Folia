@@ -265,6 +265,7 @@
                 </Button>
                 <ToggleButton x:Name="SourceModeButton" Style="{StaticResource WorkspacePaneToggleStyle}"/>
                 <ToggleButton x:Name="ReadingModeButton" Style="{StaticResource WorkspacePaneToggleStyle}" Visibility="Collapsed"/>
+                <Button x:Name="AgentEditButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                 <Button x:Name="ReadingTextLayoutButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                 <Button x:Name="SplitEditorButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
             </StackPanel>
@@ -526,6 +527,7 @@
                                 Foreground="{ThemeResource FoliaShellMutedForegroundBrush}"/>
                         <ToggleButton x:Name="OtherSourceMode" Style="{StaticResource WorkspacePaneToggleStyle}"/>
                         <ToggleButton x:Name="OtherReadingModeButton" Style="{StaticResource WorkspacePaneToggleStyle}" Visibility="Collapsed"/>
+                        <Button x:Name="OtherAgentEditButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                         <Button x:Name="OtherTextLayoutButton" Style="{StaticResource WorkspaceToolActionStyle}"/>
                     </StackPanel>
                 </Grid>

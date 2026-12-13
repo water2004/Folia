@@ -15,14 +15,17 @@ namespace winrt::Folia::implementation
     {
         App();
         static App* Current();
+        static void ActivateWorkspaceWindow(MainWindow* target);
 
         void OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const&);
         Microsoft::UI::Xaml::Window CreateMainWindow(winrt::hstring const& path = {});
         MainWindow* FindMainWindow(Microsoft::UI::WindowId id) const;
         MainWindow* OtherDocumentWindow(MainWindow const* source, std::uint64_t id) const;
+        std::vector<winrt::com_ptr<MainWindow>> DocumentWindows(std::uint64_t id, MainWindow const* exclude = nullptr) const;
         void RefreshSharedDocument(MainWindow const* source, std::uint64_t id);
         MainWindow* FindTabWindow(std::uint64_t view) const;
-        MainWindow* FindReferencedDocument(std::string_view tabKey, std::filesystem::path const&, std::uint64_t& documentId) const;
+        MainWindow* FindReferencedDocument(std::string_view tabKey, std::filesystem::path const&,
+            std::uint64_t& documentId, MainWindow const* preferred = nullptr) const;
         MainWindow* FindChatWindow(std::string_view id) const;
         void UpdateWindowViewSettings(MainWindow const* source, AppSettings const& settings);
         void ChangeTextLayouts(MainWindow& source, TextLayoutProfiles const&);

@@ -136,21 +136,20 @@ namespace winrt::Folia::implementation
         LatexSuggestionHint().Text(Localize(L"LatexSuggestionHint"));
     }
 
-    winrt::hstring MainWindow::LocalizedDocumentName()
+    winrt::hstring MainWindow::LocalizedDocumentName(WorkspaceDocument const& document)
     {
-        auto active = workspaceDocuments.Active();
-        if (active->kind == WorkspaceTabKind::Chat) return to_hstring(active->chatTitle);
-        if (active->kind == WorkspaceTabKind::Print) return LocalizeFormat(L"PrintTabTitle", {hstring(active->printTitle)});
-        if (active->editor && editorSession().HasFile()) return editorSession().DisplayName();
-        if (!active->path.empty()) return winrt::hstring(active->path.filename().c_str());
-        return Localize(SettingsActive() ? L"Settings" : L"UntitledMarkdown");
+        if (document.kind == WorkspaceTabKind::Chat) return to_hstring(document.chatTitle);
+        if (document.kind == WorkspaceTabKind::Print) return LocalizeFormat(L"PrintTabTitle", {hstring(document.printTitle)});
+        if (document.kind == WorkspaceTabKind::Settings) return Localize(L"Settings");
+        if (document.path.empty() && document.editor) return document.editor->session.DisplayName();
+        return hstring(document.path.filename().native());
     }
 
     void MainWindow::UpdateDocumentInfo(bool notifyPeers)
     {
-        auto const displayName = LocalizedDocumentName();
         auto active = workspaceDocuments.Active();
         if (active->editor) workspaceDocuments.RefreshPath(active->id);
+        auto const displayName = LocalizedDocumentName(*active);
         if (!SettingsActive()) Title(LocalizeFormat(L"WindowTitleDocument", { displayName }));
         ToolbarFilename().Text(displayName);
         QueueOtherGroupRender();

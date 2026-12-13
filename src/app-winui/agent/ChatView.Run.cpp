@@ -25,7 +25,37 @@ namespace winrt::Folia::chat {
 
     void ChatView::Send() { if (!extras_->RunTypedCommand()) StartTurn(false); }
 
+    void ChatView::Rehost(ViewHost host) {
+        // A grant belongs to the window whose tabs the user approved.
+        editGrant_.request_stop();
+        host_ = std::move(host);
+        allowDirectEdits_ = false;
+        RefreshAccessLabel();
+    }
+
+    DocumentTools ChatView::TurnDocumentTools() {
+        if (conversation_.readOnly) return {};
+        DocumentTools tools;
+        if (editGrant_.stop_requested()) editGrant_ = {};
+        tools.grant = editGrant_;
+        tools.stageDocument = host_.stageDocument;
+        tools.pending.assign(edits_->Files().begin(), edits_->Files().end());
+        // An explicit review never silently becomes a direct write during a follow-up.
+        tools.submit = [direct = allowDirectEdits_ && tools.pending.empty(), grant = editGrant_.get_token(),
+                        weak = std::weak_ptr(edits_), queue = root_.DispatcherQueue()]
+            (EditProposal const& proposal, std::stop_token stop) {
+            if (stop.stop_requested() || grant.stop_requested()) return EditDecision::Reject;
+            if (direct) return EditDecision::Apply;
+            if (!queue.TryEnqueue([weak, grant, proposal] {
+                if (auto edits = weak.lock(); edits && !grant.stop_requested()) edits->Stage(proposal);
+            })) return EditDecision::Reject;
+            return EditDecision::Stage;
+        };
+        return tools;
+    }
+
     fire_and_forget ChatView::CompactContext() {
+        if (!transcript_->SavePendingReply()) { Report(Localize(L"ChatSaveReplyFailed")); co_return; }
         auto weak = weak_from_this();
         auto queue = root_.DispatcherQueue();
         auto id = conversation_.id;
@@ -68,7 +98,7 @@ namespace winrt::Folia::chat {
     }
 
     void ChatView::StartTurn(bool retry) {
-        if (busy_) return;
+        if (busy_ || edits_->Busy()) return;
         if (extras_->Pasting()) { Report(Localize(L"ChatPreparingImage")); return; }
         try {
             auto question = FieldText(input_);
@@ -76,6 +106,7 @@ namespace winrt::Folia::chat {
                 auto last = transcript_->LastReply();
                 if (!last || (last->error.empty() && !last->interrupted)) return;
             } else if (question.empty() && extras_->Images().empty()) return;
+            if (!transcript_->SavePendingReply()) { Report(Localize(L"ChatSaveReplyFailed")); return; }
             auto active = modelPicker_->SelectedIndex();
             if (active < 0) { Report(Localize(L"ChatNeedsProvider")); return; }
             auto [model, profile] = Resolve(routes_.at(active).model.id);
@@ -131,7 +162,7 @@ namespace winrt::Folia::chat {
             cancellation_ = {};
             SetBusy(true);
             Report({});
-            Execute(weak_from_this(), conversation_, std::move(profile), std::move(model), std::move(tabs), retry,
+            Execute(weak_from_this(), conversation_, std::move(profile), std::move(model), std::move(tabs), TurnDocumentTools(), retry,
                 cancellation_.get_token(), root_.DispatcherQueue());
             release.release();
         } catch (std::exception const& error) { SetBusy(false); Report(to_hstring(error.what())); }
@@ -182,30 +213,23 @@ namespace winrt::Folia::chat {
     }
 
     fire_and_forget ChatView::Execute(std::weak_ptr<ChatView> weak, Conversation conversation, ProviderConnection profile, ConfiguredModel model,
-        std::optional<std::vector<OpenTab>> tabs, bool retry, std::stop_token stop,
+        std::optional<std::vector<OpenTab>> tabs, DocumentTools edits, bool retry, std::stop_token stop,
         Microsoft::UI::Dispatching::DispatcherQueue queue) {
         auto release = wil::scope_exit([&] { std::lock_guard lock(runningMutex); running.erase(conversation.id); });
         co_await resume_background();
-        std::wstring error;
         std::optional<Entry> answer;
         Entry partial{MessageRole::Assistant};
-        bool writing = false;
         std::string titlePrompt;
         History history;
         std::size_t skippedTail = 0;
         try {
             history = LoadHistory(conversation.id);
-            auto recordedCount = history.entries.size();
-            if (retry) {
-                while (!history.entries.empty() && history.entries.back().role == MessageRole::Assistant &&
-                    (history.entries.back().interrupted || !history.entries.back().error.empty())) history.entries.pop_back();
-            }
-            skippedTail = recordedCount - history.entries.size();
+            if (retry) skippedTail = folia::ai::agent::PrepareRetry(history);
             if (!history.retired && history.entries.size() == 1) titlePrompt = history.entries.front().markdown;
             auto tools = MakeTools(std::move(tabs), conversation.folder, [&](auto const& ref) {
                 partial.documents.push_back(ref);
                 queue.TryEnqueue([weak, ref] { if (auto view = weak.lock(); view && view->busy_) view->transcript_->AddReference(ref); });
-            });
+            }, std::move(edits));
             auto [search, pages] = ResolveHostedTools(model, profile);
             tools.insert(tools.begin(), ConversationHistoryTool(conversation.id));
             auto options = MakeChatOptions(model, conversation.effort, conversation.search ? search : std::nullopt);
@@ -255,31 +279,32 @@ namespace winrt::Folia::chat {
             };
             auto request = MakeChatRequest(profile, search);
             answer = folia::ai::agent::Run(history, options, tools, request, publish, stop, &partial);
-            answer->modelId = model.id;
-            writing = true;
-            AppendEntry(conversation.id, *answer, &history, skippedTail);
-        } catch (std::exception const& exception) { answer.reset(); error = to_hstring(exception.what()); }
-        catch (hresult_error const& exception) { answer.reset(); error = exception.message(); }
-        if (!answer && !writing) {
-            partial.modelId = model.id;
+        } catch (std::exception const& exception) { partial.error = exception.what(); }
+        catch (hresult_error const& exception) { partial.error = to_string(exception.message()); }
+        const bool completed = answer.has_value();
+        if (!completed) {
             partial.interrupted = stop.stop_requested();
-            if (!partial.interrupted) partial.error = to_string(hstring(error));
-            try { AppendEntry(conversation.id, partial, &history, skippedTail); error.clear(); }
-            catch (std::exception const& exception) { error = to_hstring(exception.what()); }
+            if (partial.interrupted) partial.error.clear();
+            answer = std::move(partial);
         }
-        bool generate = answer && !titlePrompt.empty() && !stop.stop_requested();
-        queue.TryEnqueue([weak, answer = std::move(answer), error = std::move(error)]() mutable {
+        answer->modelId = model.id;
+        bool saved = true;
+        try { AppendEntry(conversation.id, *answer, &history, skippedTail); }
+        catch (std::exception const&) { saved = false; }
+        catch (hresult_error const&) { saved = false; }
+        bool generate = saved && completed && !titlePrompt.empty() && !stop.stop_requested();
+        queue.TryEnqueue([weak, answer = std::move(answer), saved, completed]() mutable {
             auto view = weak.lock();
             if (!view) return;
             view->SetBusy(false);
-            if (answer) {
+            if (completed) {
                 view->usageModel_ = answer->modelId;
                 view->usedTokens_ = answer->usage.inputTokens;
                 view->cachedTokens_ = answer->usage.cachedInputTokens;
                 view->UpdateUsage();
             }
-            view->transcript_->Finish();
-            view->Report(hstring(error));
+            view->transcript_->Finish(saved ? std::nullopt : std::move(answer));
+            view->Report({});
         });
         if (generate)
             GenerateTitle(weak, conversation.id, std::move(profile), std::move(model), std::move(titlePrompt), queue);

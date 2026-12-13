@@ -1,6 +1,8 @@
 #pragma once
 
 #include "agent/ChatModelPicker.h"
+#include "agent/ChatEditReview.h"
+#include "agent/EditSession.h"
 #include "agent/ChatStore.h"
 #include "agent/ChatTools.h"
 #include "settings/storage/ModelCatalog.h"
@@ -17,11 +19,14 @@ namespace winrt::Folia::chat {
     struct ViewHost {
         HWND window{};
         std::function<std::vector<OpenTab>()> tabs;
+        StageDocument stageDocument;
         std::function<std::filesystem::path()> currentFolder;
         std::function<void()> settings;
         std::function<void()> newChat, rename, split, keep;
         std::function<void(std::string const&, ChatTranscript::Documents const&)> openDocument;
         std::function<void(Conversation const&)> changed;
+        std::function<void(bool pendingChanged)> reviewChanged;
+        std::function<void(bool focusPrompt)> reveal;
         ui::TextLayoutControls::Change changeTextLayout;
     };
 
@@ -30,9 +35,17 @@ namespace winrt::Folia::chat {
         static std::shared_ptr<ChatView> Create(Conversation, ViewHost, folia::ThemeProfile const&, MediaDisplaySettings const&,
             TextLayoutOptions const& = {});
         ~ChatView();
+        void Stop() noexcept;
+        void CancelTurn() noexcept { cancellation_.request_stop(); }
+        bool SavePendingReply() { return transcript_->SavePendingReply(); }
+        bool ReviewPending() const noexcept { return edits_->Pending(); }
+        std::shared_ptr<EditSession> Edits() const { return edits_; }
+        EditModel SelectedModel() const { return {conversation_.model, conversation_.effort}; }
+        bool ContinueEditing(std::shared_ptr<EditSession> const&, hstring const& draft);
         Microsoft::UI::Xaml::FrameworkElement Element() const { return root_; }
         void Activate();
-        void Rehost(ViewHost host) { host_ = std::move(host); }
+        void ReferenceTab(std::uint64_t id) { extras_->ReferenceTab(id); }
+        void Rehost(ViewHost);
         void SetTitle(std::string title);
         void ShowSplit(bool available) { split_.Visibility(available && host_.split ? Microsoft::UI::Xaml::Visibility::Visible : Microsoft::UI::Xaml::Visibility::Collapsed); }
         void SetTheme(folia::ThemeProfile const&);
@@ -44,6 +57,8 @@ namespace winrt::Folia::chat {
         ChatView(Conversation, ViewHost);
         void Build(folia::ThemeProfile const&, MediaDisplaySettings const&, TextLayoutOptions const&);
         void RefreshAccessLabel();
+        void BuildAccessMenu();
+        DocumentTools TurnDocumentTools();
         void SelectModel(int index);
         void RefreshProfiles();
         void UpdateUsage();
@@ -62,7 +77,7 @@ namespace winrt::Folia::chat {
         static fire_and_forget GenerateTitle(std::weak_ptr<ChatView>, std::string, ProviderConnection, ConfiguredModel,
             std::string, Microsoft::UI::Dispatching::DispatcherQueue);
         static fire_and_forget Execute(std::weak_ptr<ChatView>, Conversation, ProviderConnection, ConfiguredModel,
-            std::optional<std::vector<OpenTab>>, bool retry, std::stop_token, Microsoft::UI::Dispatching::DispatcherQueue);
+            std::optional<std::vector<OpenTab>>, DocumentTools, bool retry, std::stop_token, Microsoft::UI::Dispatching::DispatcherQueue);
 
         Conversation conversation_;
         std::optional<std::uint64_t> usedTokens_;
@@ -70,6 +85,12 @@ namespace winrt::Folia::chat {
         std::string usageModel_;
         ViewHost host_;
         ChatPalette palette_;
+        ChatEditReview review_;
+        std::shared_ptr<EditSession> edits_ = std::make_shared<EditSession>();
+        void ConnectReview();
+        void ReviewChanged() noexcept;
+        void SizeReview();
+        bool allowDirectEdits_ = false, lastReviewError_ = false;
         struct Route {
             ConfiguredModel model;
             bool hostedSearch = false;
@@ -77,10 +98,12 @@ namespace winrt::Folia::chat {
         };
         std::vector<Route> routes_;
         std::stop_source cancellation_;
+        std::stop_source editGrant_;
         bool busy_ = false, composing_ = false;
         std::shared_ptr<ChatTranscript> transcript_;
         std::shared_ptr<ChatComposerExtras> extras_;
         Microsoft::UI::Xaml::Controls::Grid root_, bar_;
+        Microsoft::UI::Xaml::Controls::Border inputCard_;
         Microsoft::UI::Xaml::Controls::StackPanel composer_;
         std::unique_ptr<ChatModelPicker> modelPicker_;
         std::unique_ptr<ui::TextLayoutControls> textLayout_;

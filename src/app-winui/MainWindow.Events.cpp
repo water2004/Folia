@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #include "App.xaml.h"
+#include "agent/ChatView.h"
 #include "localization/Localization.h"
 
 import folia.core.command;
@@ -123,6 +124,8 @@ namespace winrt::Folia::implementation
         Closed(WindowEvent([this](auto const&, auto const&)
         {
             windowClosed = true;
+            ReleaseInlineEdits();
+            for (auto const& [_, chat] : agentChatViews) chat->Stop();
             readingViews.clear();
             documentTools.Stop();
             otherDocumentTools.Stop();

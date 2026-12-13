@@ -64,9 +64,8 @@ namespace winrt::Folia::implementation {
         }
         auto title = header.Children().GetAt(1).as<TextBlock>();
         auto dirty = header.Children().GetAt(2).as<TextBlock>();
-        auto name = print ? LocalizeFormat(L"PrintTabTitle", {hstring(document.printTitle)})
-            : chat ? to_hstring(document.chatTitle) : settings ? Localize(L"Settings") : document.path.empty()
-            ? Localize(L"UntitledMarkdown") : winrt::hstring(document.path.filename().c_str());
+        auto name = LocalizedDocumentName(document);
+        if ((chat && ChatReviewPending(document.id)) || InlinePending(document.id)) name = Localize(L"ChatReviewPending") + L" · " + name;
         auto label = name;
         for (auto const& other : workspaceDocuments.Items()) {
             if (other.get() != &document && !other->path.empty() && other->path.filename() == document.path.filename()) {
@@ -188,7 +187,7 @@ namespace winrt::Folia::implementation {
         co_return;
     }
 
-    winrt::fire_and_forget MainWindow::CloseEditorViewAsync(std::uint64_t view) {
+    winrt::fire_and_forget MainWindow::CloseEditorViewAsync(std::uint64_t view, TabCloseReason reason) {
         if (closingDocument || closePending || windowClosed) co_return;
         auto entry = editorGroups.Find(view);
         if (!entry) co_return;
@@ -206,7 +205,17 @@ namespace winrt::Folia::implementation {
         UpdateLoadingState();
         try {
             if (presentedEditorView == view) textInputController.FocusLeave();
-            if (!document->editor || App::Current()->OtherDocumentWindow(this, id) || co_await document->editor->controller.ConfirmCloseAsync()) {
+            if (InlinePending(id) && !co_await ConfirmDiscardEditsAsync()) {
+                closingDocument = false;
+                UpdateLoadingState();
+                co_return;
+            }
+            bool approved = true;
+            if (document->kind == WorkspaceTabKind::Chat && reason != TabCloseReason::DeleteConversation)
+                approved = co_await ConfirmChatCloseAsync(id);
+            else if (document->editor && !App::Current()->OtherDocumentWindow(this, id))
+                approved = co_await document->editor->controller.ConfirmCloseAsync();
+            if (approved) {
                 if (presentedEditorView == view) {
                     auto next = SettingsActive() && previousDocumentTab ? FindDocumentView(*previousDocumentTab) : 0;
                     if (!next) next = editorGroups.Replacement(view);
