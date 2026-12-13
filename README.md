@@ -44,7 +44,7 @@ Open a local folder as a workspace and keep a draft beside its reference materia
 
 ## AI chat with your documents
 
-Ask questions about your notes in a Folia conversation. Give the chat read-only access to open tabs or a folder you choose, and follow document citations in the reply back to the source line.
+Select a passage and press **Alt+I** to revise it in place. For work across notes, press **Ctrl+Alt+I** to open a chat beside the document and choose which tabs and folder the agent can read. Review suggestions by file, refine a passage, or keep a batch. You can undo accepted edits and choose when to save.
 
 - Use `@` to **reference a document**. With a vision-capable model, you can paste images into the chat.
 - **Markdown replies** render as they stream, and tool call records can be expanded.

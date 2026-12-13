@@ -102,6 +102,10 @@ custom theme cannot be removed until a different theme has been applied.
 
 ## Shortcuts and insertion actions
 
+Document editing with Agent uses Alt+I for inline editing, Ctrl+Alt+I for the
+side chat, and F7 or Shift+F7 for the next or previous change. All four
+bindings can be reassigned or cleared. Ctrl+I still toggles emphasis.
+
 Shortcut bindings are resolved deterministically by editor context. A Code or Math binding overrides the same Global gesture only while the caret is in that context; conflicts inside one scope are rejected and reported before settings are saved. A binding with no gesture is intentionally disabled. There is no hidden hard-coded Ctrl-key fallback, so clearing a built-in binding actually disables it.
 
 The page shows built-in and custom actions in one list. A row menu changes or clears a binding; custom actions can also be edited, reset, or removed. Adding or editing a custom action opens a focused dialog for its name, scope, gesture, and insertion template.

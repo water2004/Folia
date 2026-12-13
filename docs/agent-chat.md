@@ -27,11 +27,67 @@ access to that specific tab for this turn. Paste a screenshot or copied image
 into a chat with a vision-enabled model. You can remove individual thumbnails
 before sending. A message accepts up to four images.
 
-The access menu controls open tabs, the workspace folder and hosted search.
-A model can request a document outline, search for text or read successive
-ranges. Tab reads use a snapshot of the requested document, including unsaved
-edits. Workspace reads use UTF-8 files and paths relative to the selected folder;
-Folia verifies the resolved path using the handle used for the read.
+## Working with documents
+
+The access menu controls which tabs and folder the agent can read. The agent
+can use an outline, search a folder recursively, or read a long document in
+sections. Folder search covers Markdown and plain text files. When you grant
+access to an open document, the agent sees its unsaved changes. Workspace
+paths are relative to the selected folder. Folia checks the resolved path
+on the file handle it reads. Text returned by these tools goes to your model
+provider.
+
+## Editing beside a document
+
+**Edit with Agent** is available in the document toolbar and the editor context
+menu. **Open Agent to the side** (Ctrl+Alt+I) keeps the source in its group
+and opens a regular chat tab beside it. Folia reuses a chat in the opposite
+group when available. Other tabs and an existing split ratio stay in place.
+The visible `@` mention references the current document. Remove it before
+sending to leave the document out of this request, unless you have granted
+broader access in the conversation.
+
+Choose the editing permission in the conversation.
+
+- **Read only** disables editing and draft creation.
+- **Review edits** collects suggestions under the conversation while the agent
+  continues its work. Open a file in the list to see each change. Select a
+  change to locate it in the document, or choose **Revise** to refine it there.
+  A follow-up request can revise a pending draft if the conversation still
+  has access to the document.
+- **Allow edits until this chat tab closes** applies edits directly to
+  documents in the editor. Changing the tab or folder access or moving the
+  chat to another window restores review.
+
+**Keep** applies the chosen change to the editable document. **Revert**
+discards that suggestion. You can decide one change at a time, a whole file,
+or the entire list. F7 and Shift+F7 move between suggestions. After a partial
+acceptance Folia relocates the remaining changes against the new revision.
+A conflict stops a batch at that file and leaves the rest available for review.
+
+Each accepted batch is one undo step per affected document. A new document
+opens as an unsaved tab. **Save the document yourself** to write it to disk.
+Stopping generation leaves existing suggestions available. The conversation
+records the tool history. Pending suggestions belong to the open tab, and
+closing it asks before discarding them.
+
+## Inline editing
+
+Select text in the rendered editor or source view, then press Alt+I.
+Enter submits the instruction and Shift+Enter adds a line. The model receives
+the selected Markdown. With an empty selection, the current line provides
+context for an insertion at the caret. The model in the opposite chat is used
+when available. Otherwise Folia uses the first enabled chat model.
+
+Review the original and revised excerpts, switch to Markdown source, or open
+**Compare** for a larger view. Refine the same suggestion by typing a follow-up.
+Esc stops generation, exits comparison or hides the editor. Alt+I reopens a
+pending edit. **Continue in the sidebar** transfers the suggestion to the chat
+review list and leaves the next message for you to send. Both surfaces use
+the same decisions and document undo history. If the source changed during
+review, reselect the intended passage before requesting a new suggestion.
+
+## Reading and managing a conversation
 
 The conversation opens on the four most recent turns. The page controls retrieve
 earlier turns from disk. While a reply is streaming, scrolling up holds your
@@ -48,6 +104,15 @@ for the activity line. The effort track and the send and stop buttons follow `co
 Right-click a message to copy it. A connection failure appears below the affected
 reply. Transient failures before output can retry automatically. After partial
 output, Retry starts a new attempt and preserves the interrupted reply.
+If the interrupted turn already produced edits, **Retry read-only** lets the
+agent finish answering without repeating those actions. Send a new message
+to request more changes.
+
+If Folia cannot save a reply to the conversation, the reply and its document
+links remain in the tab. **Retry saving conversation** retries the local write
+without contacting the model. Closing the tab or window also retries the save.
+If it still fails, you can cancel or discard the reply. Discarding a reply
+does not undo document edits.
 The configured maximum output applies independently to each model request.
 
 Type `/` for conversation commands, including model selection and access settings.
