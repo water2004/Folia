@@ -519,11 +519,40 @@
   <data name="ChatSources" xml:space="preserve"><value>Sources</value></data>
   <data name="ChatEmpty" xml:space="preserve"><value>What are we working on?</value></data>
   <data name="ChatPrompt" xml:space="preserve"><value>Describe your task</value></data>
-  <data name="ChatAllowOpenTabs" xml:space="preserve"><value>Allow reading open Markdown tabs</value></data>
+  <data name="ChatAllowOpenTabs" xml:space="preserve"><value>Access open Markdown tabs</value></data>
+  <data name="ChatModeRead" xml:space="preserve"><value>Read only</value></data>
+  <data name="ChatModeReview" xml:space="preserve"><value>Review edits</value></data>
+  <data name="ChatModeDirect" xml:space="preserve"><value>Direct edits</value></data>
+  <data name="ChatReviewEach" xml:space="preserve"><value>Review edits</value></data>
+  <data name="ChatReviewPending" xml:space="preserve"><value>Pending review</value></data>
+  <data name="ChatCloseBusy" xml:space="preserve"><value>Wait for the other window to finish closing tabs, then delete this conversation.</value></data>
+  <data name="ChatDiffFromLine" xml:space="preserve"><value>From line {0}</value></data>
+  <data name="ChatDiffPrevious" xml:space="preserve"><value>Previous change</value></data>
+  <data name="ChatDiffNext" xml:space="preserve"><value>Next change</value></data>
+  <data name="ChatDirectSession" xml:space="preserve"><value>Allow edits until this chat tab closes</value></data>
+  <data name="ChatMentionsOnly" xml:space="preserve"><value>Only tabs mentioned with @</value></data>
+  <data name="ChatReviewEdit" xml:space="preserve"><value>Review changes</value></data>
+  <data name="ChatReviewCreate" xml:space="preserve"><value>Review new document</value></data>
+  <data name="ChatReviewShow" xml:space="preserve"><value>Expand changes</value></data>
+  <data name="ChatReviewHide" xml:space="preserve"><value>Collapse changes</value></data>
+  <data name="ChatReviewNoNewline" xml:space="preserve"><value>No newline at end of file</value></data>
+  <data name="ChatActionEditNow" xml:space="preserve"><value>Preparing changes</value></data>
+  <data name="ChatActionEditDone" xml:space="preserve"><value>Edited</value></data>
+  <data name="ChatActionCreateNow" xml:space="preserve"><value>Preparing draft</value></data>
+  <data name="ChatActionCreateDone" xml:space="preserve"><value>Created draft</value></data>
+  <data name="ChatActionEditRejected" xml:space="preserve"><value>Declined edit</value></data>
+  <data name="ChatActionCreateRejected" xml:space="preserve"><value>Declined draft</value></data>
+  <data name="ChatActionEditFailed" xml:space="preserve"><value>Could not edit</value></data>
+  <data name="ChatEditFileChanged" xml:space="preserve"><value>The file changed on disk. No edit was applied. Open the document and resolve the change before the agent reads it again.</value></data>
+  <data name="ChatActionCreateFailed" xml:space="preserve"><value>Could not create draft</value></data>
+  <data name="ChatEditOpen" xml:space="preserve"><value>Open document</value></data>
+  <data name="ChatEditedFiles" xml:space="preserve"><value>View {0} edited documents</value></data>
+  <data name="ChatActionWorkspaceSearchNow" xml:space="preserve"><value>Searching workspace</value></data>
+  <data name="ChatActionWorkspaceSearchDone" xml:space="preserve"><value>Searched workspace</value></data>
   <data name="ChatAllowSearch" xml:space="preserve"><value>Enable provider web search</value></data>
   <data name="ChatSearchUnavailable" xml:space="preserve"><value>Web search (disabled for this model or provider)</value></data>
   <data name="ChatNoWorkspace" xml:space="preserve"><value>No workspace access</value></data>
-  <data name="ChatUseCurrentFolder" xml:space="preserve"><value>Allow reading the open folder</value></data>
+  <data name="ChatUseCurrentFolder" xml:space="preserve"><value>Use the open folder</value></data>
   <data name="ChatChooseFolder" xml:space="preserve"><value>Choose another folder…</value></data>
   <data name="ChatNoCurrentFolder" xml:space="preserve"><value>Open a folder in this window first.</value></data>
   <data name="ChatStop" xml:space="preserve"><value>Stop</value></data>
@@ -604,6 +633,14 @@
   <data name="ChatNotConfigured" xml:space="preserve"><value>unspecified</value></data>
   <data name="ChatImageMessage" xml:space="preserve"><value>Image</value></data>
   <data name="ChatRetry" xml:space="preserve"><value>Retry</value></data>
+  <data name="ChatRetryReadOnly" xml:space="preserve"><value>Retry read-only</value></data>
+  <data name="ChatRetryReadOnlyHint" xml:space="preserve"><value>Retry keeps your editing decisions. Send a new message to make further changes.</value></data>
+  <data name="ChatSaveReplyFailed" xml:space="preserve"><value>This reply is only available in this tab. Retry saving the conversation before closing it.</value></data>
+  <data name="ChatRetrySave" xml:space="preserve"><value>Retry saving conversation</value></data>
+  <data name="ChatRetrySaveFailed" xml:space="preserve"><value>Still unable to save this reply. Check disk space and write permissions, then try again.</value></data>
+  <data name="ChatUnsavedReplyTitle" xml:space="preserve"><value>One reply is unsaved</value></data>
+  <data name="ChatUnsavedReplyMessage" xml:space="preserve"><value>The last reply in “{0}” could not be saved. Closing will discard this reply and its activity history. Changes already applied to documents are unaffected.</value></data>
+  <data name="ChatDiscardReply" xml:space="preserve"><value>Discard reply and close</value></data>
   <data name="ChatRetrying" xml:space="preserve"><value>Connection interrupted. Reconnecting ({0}/2)…</value></data>
   <data name="ChatOutputLimit" xml:space="preserve"><value>This request reached the model’s output limit. Send a follow-up to continue.</value></data>
   <data name="ChatAddContent" xml:space="preserve"><value>Add files or images</value></data>
@@ -705,4 +742,42 @@
   <data name="PrintRetry" xml:space="preserve"><value>Retry preview</value></data>
   <data name="PrintSavingPage" xml:space="preserve"><value>Saving PDF · {0} pages written</value></data>
   <data name="PrintSaved" xml:space="preserve"><value>PDF saved</value></data>
+  <data name="ChatActionEditProposed" xml:space="preserve"><value>Proposed edits</value></data>
+  <data name="ChatActionCreateProposed" xml:space="preserve"><value>Prepared draft</value></data>
+  <data name="ChatReviewTotal" xml:space="preserve"><value>Pending changes ({0})</value></data>
+  <data name="ChatReviewKeepAll" xml:space="preserve"><value>Keep all</value></data>
+  <data name="ChatReviewRevertAll" xml:space="preserve"><value>Revert all</value></data>
+  <data name="ChatReviewKeep" xml:space="preserve"><value>Keep</value></data>
+  <data name="ChatReviewRevert" xml:space="preserve"><value>Revert</value></data>
+  <data name="ChatReviewRewrite" xml:space="preserve"><value>Revise</value></data>
+  <data name="ChatReviewReveal" xml:space="preserve"><value>Show in document</value></data>
+  <data name="ChatReviewLine" xml:space="preserve"><value>Line {0}</value></data>
+  <data name="ChatReviewWhitespace" xml:space="preserve"><value>Whitespace</value></data>
+  <data name="InlineEditPrompt" xml:space="preserve"><value>Describe a change</value></data>
+  <data name="InlineEditFollowUp" xml:space="preserve"><value>What else should change?</value></data>
+  <data name="InlineEditTransfer" xml:space="preserve"><value>Continue in the sidebar</value></data>
+  <data name="InlineEditBefore" xml:space="preserve"><value>Original</value></data>
+  <data name="InlineEditAfter" xml:space="preserve"><value>Revised</value></data>
+  <data name="InlineEditKeep" xml:space="preserve"><value>Keep</value></data>
+  <data name="InlineEditRevert" xml:space="preserve"><value>Revert</value></data>
+  <data name="InlineEditCompare" xml:space="preserve"><value>Compare</value></data>
+  <data name="InlineEditReturn" xml:space="preserve"><value>Back to inline editing</value></data>
+  <data name="InlineEditCollapse" xml:space="preserve"><value>Hide inline editor</value></data>
+  <data name="InlineEditPreview" xml:space="preserve"><value>Show preview</value></data>
+  <data name="InlineEditEmpty" xml:space="preserve"><value>Empty</value></data>
+  <data name="InlineEditTitle" xml:space="preserve"><value>Inline edit</value></data>
+  <data name="InlineEditSelection" xml:space="preserve"><value>Edit selection</value></data>
+  <data name="InlineEditInsert" xml:space="preserve"><value>Insert at cursor</value></data>
+  <data name="InlineEditUnavailable" xml:space="preserve"><value>Select a continuous range of editable text or place the caret where you want to insert text.</value></data>
+  <data name="InlineEditIncomplete" xml:space="preserve"><value>The model did not return a complete edit. Try again or refine the request.</value></data>
+  <data name="InlineEditConflict" xml:space="preserve"><value>The original changed. Select the text again.</value></data>
+  <data name="InlineEditTransferBusy" xml:space="preserve"><value>Finish the current task or review the existing edits before transferring.</value></data>
+  <data name="InlineEditExcerpt" xml:space="preserve"><value>Selection from {0}</value></data>
+  <data name="AgentEditing" xml:space="preserve"><value>Edit with Agent</value></data>
+  <data name="AgentBeside" xml:space="preserve"><value>Open Agent to the side</value></data>
+  <data name="AgentNextEdit" xml:space="preserve"><value>Next change</value></data>
+  <data name="AgentPreviousEdit" xml:space="preserve"><value>Previous change</value></data>
+  <data name="AgentDiscardTitle" xml:space="preserve"><value>Discard pending changes?</value></data>
+  <data name="AgentDiscardMessage" xml:space="preserve"><value>Closing discards pending suggestions. Changes you kept will remain in the document.</value></data>
+  <data name="AgentDiscard" xml:space="preserve"><value>Discard suggestions</value></data>
 </root>

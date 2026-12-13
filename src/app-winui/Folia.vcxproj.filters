@@ -192,7 +192,19 @@
     <ClInclude Include="agent\ChatDocumentTools.h">
       <Filter>Agent Chat</Filter>
     </ClInclude>
+    <ClInclude Include="agent\ChatEditReview.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
     <ClInclude Include="agent\EditResolution.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\SelectionEdit.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\EditSession.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\InlineEditPane.h">
       <Filter>Agent Chat</Filter>
     </ClInclude>
     <ClInclude Include="agent\ChatWorkspace.h">
@@ -381,7 +393,19 @@
     <ClCompile Include="agent\ChatDocumentTools.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>
+    <ClCompile Include="agent\ChatEditReview.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
     <ClCompile Include="agent\EditResolution.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\SelectionEdit.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\EditSession.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\InlineEditPane.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>
     <ClCompile Include="agent\ChatWorkspace.cpp">

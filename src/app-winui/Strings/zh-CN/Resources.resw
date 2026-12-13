@@ -519,11 +519,40 @@
   <data name="ChatSources" xml:space="preserve"><value>来源</value></data>
   <data name="ChatEmpty" xml:space="preserve"><value>今天想做什么？</value></data>
   <data name="ChatPrompt" xml:space="preserve"><value>描述你想做的事</value></data>
-  <data name="ChatAllowOpenTabs" xml:space="preserve"><value>允许读取打开的 Markdown 页签</value></data>
+  <data name="ChatAllowOpenTabs" xml:space="preserve"><value>访问打开的 Markdown 页签</value></data>
+  <data name="ChatModeRead" xml:space="preserve"><value>只读</value></data>
+  <data name="ChatModeReview" xml:space="preserve"><value>审阅修改</value></data>
+  <data name="ChatModeDirect" xml:space="preserve"><value>直接编辑</value></data>
+  <data name="ChatReviewEach" xml:space="preserve"><value>先审阅再保留</value></data>
+  <data name="ChatReviewPending" xml:space="preserve"><value>待审阅</value></data>
+  <data name="ChatCloseBusy" xml:space="preserve"><value>请等另一个窗口关闭页签后再删除会话。</value></data>
+  <data name="ChatDiffFromLine" xml:space="preserve"><value>从第 {0} 行开始</value></data>
+  <data name="ChatDiffPrevious" xml:space="preserve"><value>上一处修改</value></data>
+  <data name="ChatDiffNext" xml:space="preserve"><value>下一处修改</value></data>
+  <data name="ChatDirectSession" xml:space="preserve"><value>允许直接编辑，直到关闭会话页签</value></data>
+  <data name="ChatMentionsOnly" xml:space="preserve"><value>仅允许访问 @ 引用的页签</value></data>
+  <data name="ChatReviewEdit" xml:space="preserve"><value>审阅修改</value></data>
+  <data name="ChatReviewCreate" xml:space="preserve"><value>审阅新文档</value></data>
+  <data name="ChatReviewShow" xml:space="preserve"><value>展开修改列表</value></data>
+  <data name="ChatReviewHide" xml:space="preserve"><value>收起修改列表</value></data>
+  <data name="ChatReviewNoNewline" xml:space="preserve"><value>文件末尾没有换行</value></data>
+  <data name="ChatActionEditNow" xml:space="preserve"><value>正在准备修改</value></data>
+  <data name="ChatActionEditDone" xml:space="preserve"><value>已编辑</value></data>
+  <data name="ChatActionCreateNow" xml:space="preserve"><value>正在准备草稿</value></data>
+  <data name="ChatActionCreateDone" xml:space="preserve"><value>已新建草稿</value></data>
+  <data name="ChatActionEditRejected" xml:space="preserve"><value>已拒绝编辑</value></data>
+  <data name="ChatActionCreateRejected" xml:space="preserve"><value>已拒绝新建草稿</value></data>
+  <data name="ChatActionEditFailed" xml:space="preserve"><value>编辑失败</value></data>
+  <data name="ChatEditFileChanged" xml:space="preserve"><value>磁盘上的文件有变动，本次修改未应用。请打开文档处理变动，再让助手重新读取。</value></data>
+  <data name="ChatActionCreateFailed" xml:space="preserve"><value>新建草稿失败</value></data>
+  <data name="ChatEditOpen" xml:space="preserve"><value>打开文档</value></data>
+  <data name="ChatEditedFiles" xml:space="preserve"><value>查看修改过的 {0} 份文档</value></data>
+  <data name="ChatActionWorkspaceSearchNow" xml:space="preserve"><value>正在搜索工作区</value></data>
+  <data name="ChatActionWorkspaceSearchDone" xml:space="preserve"><value>已搜索工作区</value></data>
   <data name="ChatAllowSearch" xml:space="preserve"><value>启用供应商联网搜索</value></data>
   <data name="ChatSearchUnavailable" xml:space="preserve"><value>联网搜索（此模型或供应商未启用）</value></data>
   <data name="ChatNoWorkspace" xml:space="preserve"><value>无工作区访问权限</value></data>
-  <data name="ChatUseCurrentFolder" xml:space="preserve"><value>允许读取当前打开的文件夹</value></data>
+  <data name="ChatUseCurrentFolder" xml:space="preserve"><value>使用当前文件夹</value></data>
   <data name="ChatChooseFolder" xml:space="preserve"><value>选择其他文件夹…</value></data>
   <data name="ChatNoCurrentFolder" xml:space="preserve"><value>请先在本窗口打开文件夹。</value></data>
   <data name="ChatStop" xml:space="preserve"><value>停止</value></data>
@@ -604,6 +633,14 @@
   <data name="ChatNotConfigured" xml:space="preserve"><value>未设置</value></data>
   <data name="ChatImageMessage" xml:space="preserve"><value>图片</value></data>
   <data name="ChatRetry" xml:space="preserve"><value>重试</value></data>
+  <data name="ChatRetryReadOnly" xml:space="preserve"><value>只读重试</value></data>
+  <data name="ChatRetryReadOnlyHint" xml:space="preserve"><value>重试会保留本轮的编辑决定。要继续修改，请发送新消息。</value></data>
+  <data name="ChatSaveReplyFailed" xml:space="preserve"><value>这条回复只保留在当前页签中。请在关闭页签前重试保存聊天记录。</value></data>
+  <data name="ChatRetrySave" xml:space="preserve"><value>重试保存聊天记录</value></data>
+  <data name="ChatRetrySaveFailed" xml:space="preserve"><value>仍无法保存这条回复。请检查磁盘空间和写入权限，再重试。</value></data>
+  <data name="ChatUnsavedReplyTitle" xml:space="preserve"><value>有一条回复未保存</value></data>
+  <data name="ChatUnsavedReplyMessage" xml:space="preserve"><value>“{0}”的最后一条回复保存失败。关闭后将丢失这条回复和其中的操作记录。放弃回复不会撤销对文档的修改。</value></data>
+  <data name="ChatDiscardReply" xml:space="preserve"><value>放弃回复并关闭</value></data>
   <data name="ChatRetrying" xml:space="preserve"><value>连接中断，正在重试（{0}/2）…</value></data>
   <data name="ChatOutputLimit" xml:space="preserve"><value>本次请求已达到模型的输出上限。可以继续提问，让它接着回答。</value></data>
   <data name="ChatAddContent" xml:space="preserve"><value>添加文件或图片</value></data>
@@ -705,4 +742,42 @@
   <data name="PrintRetry" xml:space="preserve"><value>重试预览</value></data>
   <data name="PrintSavingPage" xml:space="preserve"><value>正在保存 PDF，已写入 {0} 页</value></data>
   <data name="PrintSaved" xml:space="preserve"><value>PDF 已保存</value></data>
+  <data name="ChatActionEditProposed" xml:space="preserve"><value>已建议修改</value></data>
+  <data name="ChatActionCreateProposed" xml:space="preserve"><value>已拟定草稿</value></data>
+  <data name="ChatReviewTotal" xml:space="preserve"><value>待审阅 {0} 处</value></data>
+  <data name="ChatReviewKeepAll" xml:space="preserve"><value>全部保留</value></data>
+  <data name="ChatReviewRevertAll" xml:space="preserve"><value>全部还原</value></data>
+  <data name="ChatReviewKeep" xml:space="preserve"><value>保留</value></data>
+  <data name="ChatReviewRevert" xml:space="preserve"><value>还原</value></data>
+  <data name="ChatReviewRewrite" xml:space="preserve"><value>继续改</value></data>
+  <data name="ChatReviewReveal" xml:space="preserve"><value>在文档中查看</value></data>
+  <data name="ChatReviewLine" xml:space="preserve"><value>第 {0} 行</value></data>
+  <data name="ChatReviewWhitespace" xml:space="preserve"><value>空白字符</value></data>
+  <data name="InlineEditPrompt" xml:space="preserve"><value>描述你想做的修改</value></data>
+  <data name="InlineEditFollowUp" xml:space="preserve"><value>还想怎么改？</value></data>
+  <data name="InlineEditTransfer" xml:space="preserve"><value>转到侧边 Agent</value></data>
+  <data name="InlineEditBefore" xml:space="preserve"><value>原文</value></data>
+  <data name="InlineEditAfter" xml:space="preserve"><value>修订稿</value></data>
+  <data name="InlineEditKeep" xml:space="preserve"><value>保留</value></data>
+  <data name="InlineEditRevert" xml:space="preserve"><value>还原</value></data>
+  <data name="InlineEditCompare" xml:space="preserve"><value>对照</value></data>
+  <data name="InlineEditReturn" xml:space="preserve"><value>返回页内编辑</value></data>
+  <data name="InlineEditCollapse" xml:space="preserve"><value>收起页内编辑</value></data>
+  <data name="InlineEditPreview" xml:space="preserve"><value>查看排版</value></data>
+  <data name="InlineEditEmpty" xml:space="preserve"><value>无内容</value></data>
+  <data name="InlineEditTitle" xml:space="preserve"><value>页内编辑</value></data>
+  <data name="InlineEditSelection" xml:space="preserve"><value>编辑选中内容</value></data>
+  <data name="InlineEditInsert" xml:space="preserve"><value>在光标处插入</value></data>
+  <data name="InlineEditUnavailable" xml:space="preserve"><value>请选择可编辑的连续文本，或将光标放到插入位置。</value></data>
+  <data name="InlineEditIncomplete" xml:space="preserve"><value>模型未返回完整修改，请重试或调整要求。</value></data>
+  <data name="InlineEditConflict" xml:space="preserve"><value>原文已变更。请重新选择要修改的内容。</value></data>
+  <data name="InlineEditTransferBusy" xml:space="preserve"><value>侧边会话仍有未处理的修改或任务，请处理后再转入。</value></data>
+  <data name="InlineEditExcerpt" xml:space="preserve"><value>选自 {0}</value></data>
+  <data name="AgentEditing" xml:space="preserve"><value>使用 Agent 编辑</value></data>
+  <data name="AgentBeside" xml:space="preserve"><value>在旁边打开 Agent</value></data>
+  <data name="AgentNextEdit" xml:space="preserve"><value>下一处修改</value></data>
+  <data name="AgentPreviousEdit" xml:space="preserve"><value>上一处修改</value></data>
+  <data name="AgentDiscardTitle" xml:space="preserve"><value>放弃待审阅的修改？</value></data>
+  <data name="AgentDiscardMessage" xml:space="preserve"><value>关闭后将丢失未保留的建议。已经保留的修改仍在文档中。</value></data>
+  <data name="AgentDiscard" xml:space="preserve"><value>放弃建议</value></data>
 </root>

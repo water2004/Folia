@@ -191,7 +191,11 @@
     <ClInclude Include="agent\ChatReplySurface.h" />
     <ClInclude Include="agent\ChatActivityView.h" />
     <ClInclude Include="agent\ChatDocumentTools.h" />
+    <ClInclude Include="agent\ChatEditReview.h" />
     <ClInclude Include="agent\EditResolution.h" />
+    <ClInclude Include="agent\SelectionEdit.h" />
+    <ClInclude Include="agent\EditSession.h" />
+    <ClInclude Include="agent\InlineEditPane.h" />
     <ClInclude Include="agent\ChatWorkspace.h" />
     <ClInclude Include="agent\ChatWorkspaceSearch.h" />
     <ClInclude Include="agent\ChatTools.h" />
@@ -843,7 +847,11 @@
     <ClCompile Include="settings\storage\ModelCatalog.cpp" />
     <ClCompile Include="agent\ChatTools.cpp" />
     <ClCompile Include="agent\ChatDocumentTools.cpp" />
+    <ClCompile Include="agent\ChatEditReview.cpp" />
     <ClCompile Include="agent\EditResolution.cpp" />
+    <ClCompile Include="agent\SelectionEdit.cpp" />
+    <ClCompile Include="agent\EditSession.cpp" />
+    <ClCompile Include="agent\InlineEditPane.cpp" />
     <ClCompile Include="agent\ChatWorkspace.cpp" />
     <ClCompile Include="agent\ChatWorkspaceSearch.cpp" />
     <ClCompile Include="agent\ChatHints.cpp" />
