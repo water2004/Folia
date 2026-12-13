@@ -4,14 +4,23 @@
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="ChatFloatingSurfaceBrush" Color="#FFFDFDFE"/>
             <SolidColorBrush x:Key="ChatBubbleBrush" Color="#FFDCE6F1"/>
+            <SolidColorBrush x:Key="ChatAddedTextBrush" Color="#FFC3EBCF"/>
+            <SolidColorBrush x:Key="ChatRemovedTextBrush" Color="#FFFFD0D2"/>
+            <SolidColorBrush x:Key="ChatDiffInkBrush" Color="#FF161616"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="ChatFloatingSurfaceBrush" Color="#FF27282C"/>
             <SolidColorBrush x:Key="ChatBubbleBrush" Color="#FF353E4B"/>
+            <SolidColorBrush x:Key="ChatAddedTextBrush" Color="#FF255538"/>
+            <SolidColorBrush x:Key="ChatRemovedTextBrush" Color="#FF733D45"/>
+            <SolidColorBrush x:Key="ChatDiffInkBrush" Color="#FFFFFFFF"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="ChatFloatingSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="ChatBubbleBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="ChatAddedTextBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="ChatRemovedTextBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="ChatDiffInkBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
     <DataTemplate x:Key="ChatHintTemplate">
@@ -116,6 +125,151 @@
         <Setter Property="Background" Value="{ThemeResource ChatBubbleBrush}"/>
         <Setter Property="HorizontalAlignment" Value="Right"/>
     </Style>
+    <Style x:Key="ChatDiffLineStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{ThemeResource FoliaMonoFontFamily}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="9,2,14,2"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="IsTextSelectionEnabled" Value="True"/>
+    </Style>
+    <DataTemplate x:Key="ChatDiffAddition">
+        <Grid ColumnDefinitions="20,*" Background="{ThemeResource SystemFillColorSuccessBackgroundBrush}">
+            <TextBlock x:Name="ChatDiffText" Grid.Column="1" Style="{StaticResource ChatDiffLineStyle}" Padding="0,2,14,2">
+                <TextBlock.TextHighlighters>
+                    <TextHighlighter Background="{ThemeResource ChatAddedTextBrush}" Foreground="{ThemeResource ChatDiffInkBrush}"/>
+                </TextBlock.TextHighlighters>
+            </TextBlock>
+            <TextBlock Text="+" Style="{StaticResource ChatDiffLineStyle}" IsTextSelectionEnabled="False"
+                       Foreground="{ThemeResource SystemFillColorSuccessBrush}" Padding="0,2" HorizontalAlignment="Center"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatDiffRemoval">
+        <Grid ColumnDefinitions="20,*" Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}">
+            <TextBlock x:Name="ChatDiffText" Grid.Column="1" Style="{StaticResource ChatDiffLineStyle}" Padding="0,2,14,2">
+                <TextBlock.TextHighlighters>
+                    <TextHighlighter Background="{ThemeResource ChatRemovedTextBrush}" Foreground="{ThemeResource ChatDiffInkBrush}"/>
+                </TextBlock.TextHighlighters>
+            </TextBlock>
+            <TextBlock Text="−" Style="{StaticResource ChatDiffLineStyle}" IsTextSelectionEnabled="False"
+                       Foreground="{ThemeResource SystemFillColorCriticalBrush}" Padding="0,2" HorizontalAlignment="Center"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatDiffContext">
+        <Grid MinHeight="18">
+            <TextBlock x:Name="ChatDiffText" Style="{StaticResource ChatDiffLineStyle}" Padding="20,2,14,2"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatDiffDraft">
+        <Grid MinHeight="18">
+            <TextBlock x:Name="ChatDiffText" Style="{StaticResource ChatDiffLineStyle}"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatDiffNote">
+        <Grid Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+            <TextBlock Text="{Binding}" Style="{StaticResource ChatDiffLineStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatDiffTemplate">
+        <ListView x:Name="ChatDiff" MaxHeight="240" SelectionMode="None"
+                  ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate><ItemsStackPanel/></ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Margin" Value="0"/>
+                    <Setter Property="MinHeight" Value="0"/>
+                    <Setter Property="CornerRadius" Value="0"/>
+                </Style>
+            </ListView.ItemContainerStyle>
+        </ListView>
+    </DataTemplate>
+    <Style x:Key="ChatReviewButton" TargetType="Button" BasedOn="{StaticResource ChatActionStyle}">
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="Padding" Value="6,0"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Foreground" Value="{ThemeResource FoliaShellForegroundBrush}"/>
+    </Style>
+    <Style x:Key="ChatReviewIcon" TargetType="Path">
+        <Setter Property="Stroke" Value="{ThemeResource FoliaShellForegroundBrush}"/>
+        <Setter Property="StrokeThickness" Value="1.4"/>
+        <Setter Property="StrokeStartLineCap" Value="Round"/>
+        <Setter Property="StrokeEndLineCap" Value="Round"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+    </Style>
+    <DataTemplate x:Key="ChatReviewKeepIcon">
+        <Path Style="{StaticResource ChatReviewIcon}" Data="M2.5,8.4 L6.3,12.1 L13.6,4"/>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatReviewRevertIcon">
+        <Path Style="{StaticResource ChatReviewIcon}" Data="M5.4,2.5 L2.1,5.8 L5.4,9.1 M2.4,5.8 H10 A3.7,3.7 0 0 1 10,13.2 H6"/>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatReviewRowTemplate">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,6,0">
+            <Border x:Name="ChatReviewActive" CornerRadius="6" Visibility="Collapsed"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                <Border Width="3" Height="16" HorizontalAlignment="Left" CornerRadius="2"
+                        Background="{ThemeResource FoliaShellAccentBrush}"/>
+            </Border>
+            <Button x:Name="ChatReviewOpen" Style="{StaticResource ChatReviewButton}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+                    <ContentControl x:Name="ChatReviewFileChevron" VerticalAlignment="Center" IsTabStop="False"/>
+                    <TextBlock x:Name="ChatReviewLine" Style="{StaticResource ChatModelPickerSecondaryLabelStyle}"
+                               Margin="10,0,0,0" FontSize="12"/>
+                    <TextBlock x:Name="ChatReviewLabel" Grid.Column="1" Style="{StaticResource ChatModelPickerLabelStyle}"/>
+                    <TextBlock x:Name="ChatReviewCount" Grid.Column="2" Style="{StaticResource ChatModelPickerSecondaryLabelStyle}"
+                               FontSize="12"/>
+                </Grid>
+            </Button>
+            <Button x:Name="ChatReviewRewrite" Grid.Column="1" Style="{StaticResource ChatReviewButton}">
+                <Path Style="{StaticResource ChatReviewIcon}" Data="M2,14 L3.1,10.1 L10.6,2.6 A2.1,2.1 0 0 1 13.5,5.5 L6,13 Z M9.5,3.7 L12.4,6.6"/>
+            </Button>
+            <Button x:Name="ChatReviewKeep" Grid.Column="2" Style="{StaticResource ChatReviewButton}"/>
+            <Button x:Name="ChatReviewRevert" Grid.Column="3" Style="{StaticResource ChatReviewButton}"/>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatReviewTemplate">
+        <Border x:Name="ChatEditReview" Style="{StaticResource ChatComposerCardStyle}"
+                CornerRadius="12" Padding="4" Visibility="Collapsed">
+            <Grid RowDefinitions="Auto,*" RowSpacing="2">
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <Button x:Name="ChatReviewToggle" Style="{StaticResource ChatReviewButton}"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <ContentControl x:Name="ChatReviewChevron" IsTabStop="False" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ChatReviewTotal" Grid.Column="1" Style="{StaticResource ChatModelPickerLabelStyle}"
+                                       AutomationProperties.LiveSetting="Polite" FontWeight="SemiBold"/>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ChatReviewKeepAll" Grid.Column="1" Style="{StaticResource ChatReviewButton}"/>
+                    <Button x:Name="ChatReviewRevertAll" Grid.Column="2" Style="{StaticResource ChatReviewButton}"/>
+                </Grid>
+                <ListView x:Name="ChatReviewList" Grid.Row="1" MaxHeight="210" SelectionMode="None" TabFocusNavigation="Local"
+                          ItemTemplate="{StaticResource ChatReviewRowTemplate}" ScrollViewer.HorizontalScrollMode="Disabled"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView.ItemsPanel>
+                        <ItemsPanelTemplate><ItemsStackPanel/></ItemsPanelTemplate>
+                    </ListView.ItemsPanel>
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="0"/>
+                            <Setter Property="MinHeight" Value="0"/>
+                            <Setter Property="IsTabStop" Value="False"/>
+                            <Setter Property="CornerRadius" Value="6"/>
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                </ListView>
+            </Grid>
+        </Border>
+    </DataTemplate>
     <DataTemplate x:Key="ChatModelChipTemplate">
         <Button HorizontalAlignment="Right" CornerRadius="8"
                 Style="{StaticResource ChatModelPickerButtonStyle}">

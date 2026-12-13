@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "agent/ChatMotion.h"
 #include "agent/ChatActivityView.h"
+#include "agent/ChatEditReview.h"
 #include "agent/ChatTextLayout.h"
 #include "ui/ControlHelpers.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
@@ -18,6 +19,10 @@ namespace winrt::Folia::chat {
             {"conversation_history", L"History", WorkspaceIcon::Chat},
             {"list_open_tabs", L"Tabs", WorkspaceIcon::Document}, {"read_open_tab", L"Read", WorkspaceIcon::Document},
             {"outline_open_tab", L"Outline", WorkspaceIcon::Outline}, {"search_open_tab", L"Find", WorkspaceIcon::Outline},
+            {"edit_open_tab", L"Edit", WorkspaceIcon::Markdown},
+            {"edit_workspace_file", L"Edit", WorkspaceIcon::Markdown},
+            {"create_document", L"Create", WorkspaceIcon::NewFile},
+            {"search_workspace", L"WorkspaceSearch", WorkspaceIcon::Folder},
             {"list_workspace", L"Folder", WorkspaceIcon::Folder}, {"read_workspace_file", L"Read", WorkspaceIcon::Document},
             {"link_workspace_file", L"Locate", WorkspaceIcon::Document}, {"web_search", L"Web", WorkspaceIcon::Network},
             {"web_fetch", L"Page", WorkspaceIcon::Network}, {"search_workspace_file", L"Find", WorkspaceIcon::Outline}};
@@ -68,8 +73,9 @@ namespace winrt::Folia::chat {
             return body;
         }
     }
-    std::shared_ptr<ChatActivityView> ChatActivityView::Create() {
+    std::shared_ptr<ChatActivityView> ChatActivityView::Create(std::function<void(std::string const&)> openDocument) {
         auto view = std::make_shared<ChatActivityView>();
+        view->openDocument_ = std::move(openDocument);
         view->details_.Margin({12,0,0,0});
         view->Refresh();
         return view;
@@ -88,7 +94,9 @@ namespace winrt::Folia::chat {
         auto const& item = items_[index.value_or(items_.size() - 1)];
         auto glyphItem = &item;
         if (!index && complete_) {
-            auto first = std::ranges::find_if(items_, [](auto const& row) { return row.kind != Kind::Reasoning; });
+            auto first = std::ranges::find(items_, true, &Item::hasDiff);
+            if (first == items_.end())
+                first = std::ranges::find_if(items_, [](auto const& row) { return row.kind != Kind::Reasoning; });
             if (first != items_.end()) glyphItem = &*first;
         }
         auto glyph = glyphItem->kind == Kind::Reasoning ? WorkspaceIcon::Reasoning :
@@ -109,7 +117,7 @@ namespace winrt::Folia::chat {
         auto arrow = MakeWorkspaceIcon(expanded ? WorkspaceIcon::Chevron : WorkspaceIcon::ChevronRight, L"FoliaShellMutedForegroundBrush");
         arrow.Width(11);
         arrow.Height(11);
-        bool disclose = (!index && items_.size() > 1) || !item.detail.empty();
+        bool disclose = (!index && items_.size() > 1) || !item.detail.empty() || !item.link.empty();
         if (disclose) Put(line, arrow, 0, 2);
         button.IsTabStop(disclose);
         button.IsHitTestVisible(disclose);
@@ -127,28 +135,46 @@ namespace winrt::Folia::chat {
     hstring ChatActivityView::Caption() const {
         if (!complete_) return items_.back().title;
         if (items_.size() == 1) return items_.front().finished;
-        struct Summary { std::wstring key; hstring label; unsigned count; };
+        struct Summary { hstring label, single; bool hasDiff; unsigned count; };
         std::vector<Summary> groups;
         for (auto const& item : items_) {
             if (item.kind == Kind::Reasoning) continue;
-            auto key = item.kind == Kind::Status ? std::wstring(item.finished) : std::wstring(Identify(item.action).group);
-            if (item.failed) key += L"!";
-            auto group = std::ranges::find(groups, key, &Summary::key);
-            if (group == groups.end()) groups.push_back({std::move(key), item.finished, 1});
-            else {
-                ++group->count;
-                if (item.kind == Kind::Tool) group->label = ActionLabel(Identify(item.action), L"Done");
-                if (item.failed) group->label = Localize(L"ChatToolFailed");
-            }
+            auto const& label = item.group.empty() ? item.finished : item.group;
+            auto group = std::ranges::find(groups, label, &Summary::label);
+            if (group == groups.end()) groups.push_back({label, item.finished, item.hasDiff, 1});
+            else ++group->count;
         }
         if (groups.empty()) return items_.back().finished;
+        // Keep proposals and applied edits visible before earlier reads in a narrow column.
+        std::ranges::stable_partition(groups, &Summary::hasDiff);
         hstring text;
         for (auto const& group : groups) {
             if (!text.empty()) text = text + L" · ";
-            text = text + group.label;
-            if (group.count > 1) text = text + L" ×" + to_hstring(group.count);
+            text = text + (group.count == 1 ? group.single : group.label + L" ×" + to_hstring(group.count));
         }
         return text;
+    }
+    void ChatActivityView::AppendDetails(Item& item) {
+        if (!item.link.empty()) {
+            Button open;
+            open.Name(L"ChatEditOpen");
+            open.Style(ui::ResourceStyle(L"ChatActionStyle"));
+            open.HorizontalAlignment(HorizontalAlignment::Left);
+            open.Margin({12,0,0,0});
+            open.Content(box_value(Localize(L"ChatEditOpen")));
+            open.Click([callback = openDocument_, link = item.link](auto const&, auto const&) { callback(link); });
+            details_.Children().Append(open);
+        }
+        if (item.detail.empty()) return;
+        if (item.hasDiff) {
+            auto diff = MakeChatDiff(item.detail);
+            diff.Name(L"ChatEditExcerpt");
+            diff.Margin({20,3,6,8});
+            details_.Children().Append(diff);
+        } else {
+            item.body = Detail(item.detail, textLayout_);
+            details_.Children().Append(item.body);
+        }
     }
     void ChatActivityView::Refresh() {
         root_.Children().Clear();
@@ -161,10 +187,7 @@ namespace winrt::Folia::chat {
         for (std::size_t i = 0; i < items_.size(); ++i) {
             auto& item = items_[i];
             if (items_.size() > 1) details_.Children().Append(Header(i, complete_ ? item.finished : item.title, item.expanded));
-            if ((items_.size() == 1 || item.expanded) && !item.detail.empty()) {
-                item.body = Detail(item.detail, textLayout_);
-                details_.Children().Append(item.body);
-            }
+            if (items_.size() == 1 || item.expanded) AppendDetails(item);
         }
         root_.Children().Append(details_);
     }
@@ -206,11 +229,13 @@ namespace winrt::Folia::chat {
         Refresh();
         return *currentTool_;
     }
-    void ChatActivityView::EndTool(std::string const& description, bool failed, hstring const& value) {
+    void ChatActivityView::EndTool(std::string const& description, bool failed, hstring const& value,
+        std::optional<folia::ai::agent::EditReceipt> const& edit) {
         if (!currentTool_) StartTool(description);
-        UpdateTool(*currentTool_, description, true, failed, value);
+        UpdateTool(*currentTool_, description, true, failed, value, edit);
     }
-    void ChatActivityView::UpdateTool(std::size_t index, std::string const& description, bool done, bool failed, hstring const& value) {
+    void ChatActivityView::UpdateTool(std::size_t index, std::string const& description, bool done, bool failed,
+        hstring const& value, std::optional<folia::ai::agent::EditReceipt> const& edit) {
         auto& item = items_.at(index);
         auto space = description.find(' ');
         auto target = space == description.npos ? std::string_view{} : std::string_view(description).substr(space + 1);
@@ -221,11 +246,25 @@ namespace winrt::Folia::chat {
             Refresh();
             return;
         }
-        item.finished = WithTarget(ActionLabel(Identify(item.action), failed ? L"Now" : L"Done"), target);
-        if (failed) item.finished = Localize(L"ChatToolFailed") + L" · " + item.finished;
+        const auto action = Identify(item.action);
+        const bool modifiesDocument = folia::ai::agent::IsDocumentEditTool(item.action);
+        const bool rejected = modifiesDocument && edit && edit->rejected;
+        item.hasDiff = modifiesDocument && edit && !failed && !rejected;
+        if (rejected) item.group = ActionLabel(action, L"Rejected");
+        else if (item.hasDiff && edit->proposed) item.group = ActionLabel(action, L"Proposed");
+        else if (!failed) item.group = ActionLabel(action, L"Done");
+        else if (modifiesDocument) item.group = ActionLabel(action, L"Failed");
+        else item.group = Localize(L"ChatToolFailed") + L" · " + ActionLabel(action, L"Now");
+        item.finished = WithTarget(item.group, target);
+        item.link.clear();
+        if (item.hasDiff) {
+            // Line references in a proposal belong to its private draft, not the live editor.
+            if (!edit->proposed) item.link = edit->link;
+            if (edit->addedLines) item.finished = item.finished + L"  +" + to_hstring(edit->addedLines);
+            if (edit->removedLines) item.finished = item.finished + L"  −" + to_hstring(edit->removedLines);
+        }
         item.title = item.finished;
-        item.detail = value;
-        item.failed = failed;
+        item.detail = rejected ? hstring{} : value;
         if (currentTool_ == index) currentTool_.reset();
         Refresh();
     }

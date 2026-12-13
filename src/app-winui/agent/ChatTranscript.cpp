@@ -196,10 +196,11 @@ namespace winrt::Folia::chat {
         return it == page_.entries.rend() ? nullptr : &*it;
     }
 
-    void ChatTranscript::Show(bool navigate) {
+    void ChatTranscript::Show(bool navigate, bool rebuild) {
         auto end = boundaries_.empty() ? std::optional<std::uintmax_t>{} : boundaries_.back();
         auto page = ReadHistoryPage(id_, end);
-        bool append = !navigate && page.compactions == page_.compactions && page.before == page_.before && page_.entries.size() <= page.entries.size() &&
+        if (!end && pendingReply_) page.entries.push_back(*pendingReply_);
+        bool append = !navigate && !rebuild && page.compactions == page_.compactions && page.before == page_.before && page_.entries.size() <= page.entries.size() &&
             std::equal(page_.entries.begin(), page_.entries.end(), page.entries.begin(), [](auto const& a, auto const& b) {
                 return a.role == b.role && a.markdown == b.markdown && a.images == b.images;
             });
@@ -223,6 +224,41 @@ namespace winrt::Folia::chat {
             scroll_.ChangeView(nullptr, 0., nullptr, true);
         } else Follow();
         UpdateNavigation();
+    }
+
+    bool ChatTranscript::RetryIsReadOnly() const {
+        // The latest question may have several interrupted attempts.
+        for (auto const& attempt : page_.entries | std::views::reverse) {
+            if (attempt.role == MessageRole::User) break;
+            if (std::ranges::any_of(attempt.activities, [](auto const& tool) { return tool.edit.has_value(); }))
+                return true;
+        }
+        return false;
+    }
+
+    void ChatTranscript::AppendSaveWarning(StackPanel const& row) {
+        auto warning = Text(Localize(L"ChatSaveReplyFailed"), true);
+        row.Children().Append(warning);
+        Button save;
+        SmallButton(save, box_value(Localize(L"ChatRetrySave")), L"ChatRetrySave");
+        save.HorizontalAlignment(HorizontalAlignment::Left);
+        save.Click([weak = weak_from_this(), warning](auto const&, auto const&) {
+            if (auto self = weak.lock(); self && !self->SavePendingReply())
+                warning.Text(Localize(L"ChatRetrySaveFailed"));
+        });
+        row.Children().Append(save);
+    }
+
+    bool ChatTranscript::SavePendingReply() {
+        if (!pendingReply_) return true;
+        // A failed journal append is retried locally. The prior checkpoint
+        // and its original messages remain available for the next turn.
+        try { AppendEntry(id_, *pendingReply_); }
+        catch (std::exception const&) { return false; }
+        catch (hresult_error const&) { return false; }
+        pendingReply_.reset();
+        if (boundaries_.empty()) Show(false, true);
+        return true;
     }
 
     void ChatTranscript::Append(Entry const& entry, bool latest) {
@@ -259,9 +295,12 @@ namespace winrt::Folia::chat {
                 auto message = entry.outputLimit ? Localize(L"ChatOutputLimit") :
                     entry.error.empty() ? Localize(L"ChatInterrupted") : to_hstring(entry.error);
                 row.Children().Append(Text(message, true));
-                if (latest && !entry.outputLimit) {
+                if (latest && !entry.outputLimit && !pendingReply_) {
                     Button again;
-                    SmallButton(again, box_value(Localize(L"ChatRetry")), L"ChatRetry");
+                    const auto readOnly = RetryIsReadOnly();
+                    auto label = readOnly ? L"ChatRetryReadOnly" : L"ChatRetry";
+                    if (readOnly) row.Children().Append(Text(Localize(L"ChatRetryReadOnlyHint"), true));
+                    SmallButton(again, box_value(Localize(label)), label);
                     again.HorizontalAlignment(HorizontalAlignment::Left);
                     again.Click([weak = weak_from_this()](auto const&, auto const&) {
                         if (auto view = weak.lock(); view && view->retry) view->retry();
@@ -270,6 +309,7 @@ namespace winrt::Folia::chat {
                     retryButton_ = again;
                 }
             }
+            if (latest && pendingReply_) AppendSaveWarning(row);
             if (!entry.sources.empty()) {
                 MenuFlyout menu;
                 for (auto const& source : entry.sources) {
@@ -321,13 +361,21 @@ namespace winrt::Folia::chat {
         if (liveTurn_->Element().Children().Size()) working_.Visibility(Visibility::Collapsed);
         Follow();
     }
-    void ChatTranscript::Finish() {
+    void ChatTranscript::Finish(std::optional<Entry> unsaved) {
         busy_ = false;
         finishing_ = true;
         live_.Children().Clear();
         live_.Visibility(Visibility::Collapsed);
         working_.Visibility(Visibility::Collapsed);
-        Refresh(false);
+        pendingReply_ = std::move(unsaved);
+        if (pendingReply_ && boundaries_.empty()) {
+            // Writing failed. Do not depend on a fresh read of the same file
+            // to keep the actual edit receipts and document links on screen.
+            if (retryButton_) retryButton_.Visibility(Visibility::Collapsed);
+            page_.entries.push_back(*pendingReply_);
+            Append(page_.entries.back(), true);
+            Follow();
+        } else Refresh(false);
         finishing_ = false;
         liveTurn_.reset();
     }

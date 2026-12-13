@@ -78,6 +78,15 @@ namespace winrt::Folia::chat {
     }
 
     void ChatComposerExtras::SetVision(bool value) { vision_ = value; }
+
+    void ChatComposerExtras::SetSending(bool value) {
+        if (sending_ == value) return;
+        sending_ = value;
+        // A retry may start with a partially typed follow-up still in the box.
+        // Never consume that draft as a command while the controls are busy.
+        if (std::wstring_view(input_.Text()).starts_with(L"/")) Update();
+    }
+
     void ChatComposerExtras::BeginMention() {
         input_.Focus(FocusState::Programmatic);
         auto text = input_.Text();
@@ -99,7 +108,7 @@ namespace winrt::Folia::chat {
         dismissed_ = {};
         auto pos = input_.SelectionStart();
         std::wstring_view before(text.c_str(), (std::min)(static_cast<std::size_t>(pos), std::wstring_view(text).size()));
-        if (command && before.starts_with(L"/") && before.size() == text.size() &&
+        if (!sending_ && command && before.starts_with(L"/") && before.size() == text.size() &&
             before.find_first_of(L" \t\r\n", 1) == before.npos && !input_.SelectionLength()) {
             lookup_.request_stop();
             choices_.clear();
@@ -179,6 +188,7 @@ namespace winrt::Folia::chat {
         if (index < 0 || !std::cmp_less(index, choices_.size()) || tokenStart_ < 0) return;
         auto choice = choices_.at(index);
         if (choice.commandLabel) {
+            if (sending_) return;
             input_.Text({});
             list_.Visibility(Visibility::Collapsed);
             command(choice.title);
@@ -197,6 +207,19 @@ namespace winrt::Folia::chat {
         input_.Focus(FocusState::Programmatic);
         Update();
     }
+    void ChatComposerExtras::ReferenceTab(std::uint64_t id) {
+        if (sending_) return;
+        for (auto const& tab : tabs_()) {
+            if (tab.documentId != id || Mentions(tab)) continue;
+            auto text = input_.Text();
+            if (!text.empty() && !iswspace(text.back())) text = text + L" ";
+            mentions_.push_back({tab.title, id});
+            input_.Text(text + MentionToken(tab.title) + L" ");
+            input_.Select(static_cast<int>(input_.Text().size()), 0);
+            break;
+        }
+    }
+
     bool ChatComposerExtras::Mentions(OpenTab const& tab) const {
         return std::ranges::any_of(mentions_, [&](Choice const& mention) {
             if (mention.tab != tab.documentId) return false;
@@ -213,7 +236,7 @@ namespace winrt::Folia::chat {
         });
     }
     bool ChatComposerExtras::RunTypedCommand() {
-        if (!command) return false;
+        if (sending_ || !command) return false;
         auto value = to_string(input_.Text());
         auto match = std::ranges::find(commands, value, &std::pair<std::string_view, wchar_t const*>::first);
         if (match == std::end(commands)) return false;
@@ -223,6 +246,7 @@ namespace winrt::Folia::chat {
         return true;
     }
     bool ChatComposerExtras::HandleKey(VirtualKey key) {
+        if (panel_.Visibility() != Visibility::Visible) return false;
         if (key == VirtualKey::Enter && RunTypedCommand()) return true;
         if ((key == VirtualKey::Enter || key == VirtualKey::Tab) && list_.Visibility() == Visibility::Collapsed)
             Update();

@@ -20,9 +20,10 @@ namespace winrt::Folia::chat {
         std::function<void(std::string const&)> command;
         std::function<void()> imageAdded;
         void BeginMention();
+        void ReferenceTab(std::uint64_t id);
         fire_and_forget PasteImages(Windows::ApplicationModel::DataTransfer::DataPackageView);
         void SetVision(bool);
-        void SetSending(bool value) { sending_ = value; }
+        void SetSending(bool value);
         std::span<DraftImage const> Images() const { return images_; }
     private:
         void Update();

@@ -17,7 +17,8 @@ namespace winrt::Folia::chat {
         void Refresh(bool latest);
         void Begin();
         void Progress(folia::ai::agent::ProgressKind, hstring const&);
-        void Finish();
+        void Finish(std::optional<Entry> unsaved = {});
+        bool SavePendingReply();
         void Latest();
         auto Header() const { return header_; }
         void SetTitle(hstring const& text) { title_.Text(text); }
@@ -31,7 +32,9 @@ namespace winrt::Folia::chat {
         Entry const* LastQuestion() const;
     private:
         void Build();
-        void Show(bool navigate);
+        void Show(bool navigate, bool rebuild = false);
+        bool RetryIsReadOnly() const;
+        void AppendSaveWarning(Microsoft::UI::Xaml::Controls::StackPanel const&);
         void Follow();
         void AttachScrolling(Microsoft::UI::Xaml::Controls::Grid const& page);
         void Wheel(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
@@ -42,6 +45,7 @@ namespace winrt::Folia::chat {
         void RefreshAppearance();
         std::shared_ptr<ChatMarkdownAppearance> appearance_ = std::make_shared<ChatMarkdownAppearance>();
         HistoryPage page_;
+        std::optional<Entry> pendingReply_;
         std::vector<std::uintmax_t> boundaries_;
         std::vector<std::shared_ptr<ChatTurnView>> turns_;
         std::vector<Microsoft::UI::Xaml::Controls::TextBlock> userMessages_;

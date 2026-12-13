@@ -1,14 +1,72 @@
 #include "pch.h"
 #include "agent/ChatTurnView.h"
+#include "agent/ChatHints.h"
 #include "ui/ControlHelpers.h"
+#include "workspace/WorkspaceIcons.h"
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
 
 namespace winrt::Folia::chat {
     using namespace ui;
     using folia::ai::agent::ProgressKind;
     using folia::ai::agent::StepEnd;
 
+    namespace {
+        // A single shortcut per reply. Repeated edits to the same document
+        // lead to its most recent change. History keeps every individual diff.
+        void AppendEditShortcut(Microsoft::UI::Xaml::Controls::StackPanel const& root, Entry const& entry,
+            std::function<void(std::string const&)> const& open) {
+            using namespace Microsoft::UI::Xaml;
+            using namespace Controls;
+            struct Destination { hstring label; std::string link; };
+            std::vector<Destination> targets;
+            std::map<std::string, std::size_t> indices;
+            for (auto const& tool : entry.activities) {
+                if (tool.pending || tool.failed || !tool.edit || tool.edit->rejected ||
+                    tool.edit->proposed || tool.edit->link.empty()) continue;
+                auto const& link = tool.edit->link;
+                auto [found, added] = indices.emplace(link.substr(0, link.find('#')), targets.size());
+                if (added) targets.push_back({to_hstring(tool.target), link});
+                else targets[found->second].link = link;
+            }
+            if (targets.empty()) return;
+            Button button;
+            button.Name(L"ChatChangedFiles");
+            button.Style(ResourceStyle(L"ChatActionStyle"));
+            button.HorizontalAlignment(HorizontalAlignment::Left);
+            auto title = targets.size() == 1 ? Localize(L"ChatEditOpen") + L" · " + targets.front().label
+                : LocalizeFormat(L"ChatEditedFiles", {to_hstring(targets.size())});
+            Grid content;
+            Columns(content, {false, true});
+            content.ColumnSpacing(6);
+            Put(content, MakeWorkspaceIcon(WorkspaceIcon::Document), 0);
+            TextBlock label;
+            label.Text(title);
+            label.FontSize(12);
+            label.TextTrimming(TextTrimming::CharacterEllipsis);
+            label.VerticalAlignment(VerticalAlignment::Center);
+            Put(content, label, 0, 1);
+            button.Content(content);
+            SetHint(button, title);
+            Automation::AutomationProperties::SetName(button, title);
+            if (targets.size() == 1) {
+                button.Click([open, link = targets.front().link](auto const&, auto const&) { open(link); });
+            } else {
+                MenuFlyout menu;
+                for (auto const& target : targets) {
+                    MenuFlyoutItem item;
+                    item.Text(target.label);
+                    item.Click([open, link = target.link](auto const&, auto const&) { open(link); });
+                    menu.Items().Append(item);
+                }
+                button.Flyout(menu);
+            }
+            root.Children().Append(button);
+        }
+    }
+
     ChatTurnView::ChatTurnView(std::shared_ptr<ChatMarkdownAppearance const> appearance, OpenDocument open)
-        : appearance_(std::move(appearance)), open_(std::move(open)) {
+        : appearance_(std::move(appearance)),
+          open_([open = std::move(open), documents = documents_](auto const& link) { if (open) open(link, *documents); }) {
         root_.Spacing(6);
         root_.Name(L"ChatTurn");
     }
@@ -28,7 +86,7 @@ namespace winrt::Folia::chat {
     ChatActivityView& ChatTurnView::Activity() {
         SealText();
         if (!activity_) {
-            activity_ = ChatActivityView::Create();
+            activity_ = ChatActivityView::Create(open_);
             activity_->SetTextLayout(appearance_->textLayout);
             activities_.push_back(activity_);
             root_.Children().Append(activity_->Element());
@@ -43,7 +101,7 @@ namespace winrt::Folia::chat {
         if (piece.empty()) return;
         if (!surface_) {
             surface_ = ChatReplySurface::Create(initial ? std::string(piece) : std::string{}, appearance_);
-            surface_->openDocument = [open = open_, documents = documents_](auto const& link) { open(link, *documents); };
+            surface_->openDocument = open_;
             root_.Children().Append(surface_->Element());
             surfaces_.push_back(surface_);
             if (initial) return;
@@ -106,7 +164,10 @@ namespace winrt::Folia::chat {
             if (kind == ProgressKind::Reading) trace.StartTool(to_string(value));
             else if (kind == ProgressKind::ToolResult) {
                 auto item = folia::ai::Json::parse(to_string(value));
-                trace.EndTool(item.value("action", ""), item.value("failed", false), to_hstring(item.value("detail", "")));
+                std::optional<folia::ai::agent::EditReceipt> edit;
+                if (auto receipt = item.find("edit"); receipt != item.end() && receipt->is_object())
+                    edit = folia::ai::agent::DecodeEditReceipt(*receipt);
+                trace.EndTool(item.value("action", ""), item.value("failed", false), to_hstring(item.value("detail", "")), edit);
             } else if (kind == ProgressKind::Retrying) trace.Status(LocalizeFormat(L"ChatRetrying", {value}), Localize(L"ChatRetried"));
             else if (kind == ProgressKind::Compacting) trace.Status(Localize(L"ChatCompacting"), Localize(L"ChatCompacted"));
         }
@@ -115,6 +176,7 @@ namespace winrt::Folia::chat {
     void ChatTurnView::Replay(Entry const& entry) {
         root_.Children().Clear();
         activity_.reset(); surface_.reset();
+        lastReason_.reset(); searches_.clear();
         activities_.clear(); surfaces_.clear();
         StepEnd previous;
         auto step = [&](StepEnd end) {
@@ -132,7 +194,7 @@ namespace winrt::Folia::chat {
                 auto desc = tool.name + " " + tool.target;
                 auto& trace = Activity();
                 auto index = trace.StartTool(desc);
-                if (!tool.pending) trace.UpdateTool(index, desc, true, tool.failed, to_hstring(tool.detail));
+                if (!tool.pending) trace.UpdateTool(index, desc, true, tool.failed, to_hstring(tool.detail), tool.edit);
             }
             if (end.notice == StepEnd::Notice::Retry) Activity().Status(Localize(L"ChatRetried"), Localize(L"ChatRetried"));
             if (end.notice == StepEnd::Notice::Compaction) Activity().Status(Localize(L"ChatCompacted"), Localize(L"ChatCompacted"));
@@ -143,8 +205,11 @@ namespace winrt::Folia::chat {
     }
     void ChatTurnView::Finish(Entry const& entry) {
         *documents_ = entry.documents;
-        if (!received_ || markdown_ != entry.markdown) Replay(entry);
+        // Cancellation can arrive after the editor applied a change but before
+        // the final tool progress event. The journal contains the actual decision.
+        if (!received_ || markdown_ != entry.markdown || entry.interrupted || !entry.error.empty()) Replay(entry);
         SealText();
         CloseActivity();
+        AppendEditShortcut(root_, entry, open_);
     }
 }

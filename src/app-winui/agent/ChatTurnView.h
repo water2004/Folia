@@ -23,8 +23,8 @@ namespace winrt::Folia::chat {
         void CloseActivity();
         Microsoft::UI::Xaml::Controls::StackPanel root_;
         std::shared_ptr<ChatMarkdownAppearance const> appearance_;
-        OpenDocument open_;
         std::shared_ptr<Documents> documents_ = std::make_shared<Documents>();
+        std::function<void(std::string const&)> open_;
         std::vector<std::shared_ptr<ChatReplySurface>> surfaces_;
         std::vector<std::shared_ptr<ChatActivityView>> activities_;
         std::shared_ptr<ChatReplySurface> surface_;
