@@ -189,6 +189,21 @@
     <ClInclude Include="agent\ChatActivityView.h">
       <Filter>Agent Chat</Filter>
     </ClInclude>
+    <ClInclude Include="agent\ChatDocumentTools.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\EditResolution.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\ChatWorkspace.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\ChatWorkspaceSearch.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
+    <ClInclude Include="agent\ChatTools.h">
+      <Filter>Agent Chat</Filter>
+    </ClInclude>
     <ClInclude Include="agent\ChatTurnView.h">
       <Filter>Agent Chat</Filter>
     </ClInclude>
@@ -361,6 +376,18 @@
       <Filter>Settings</Filter>
     </ClCompile>
     <ClCompile Include="agent\ChatTools.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\ChatDocumentTools.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\EditResolution.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\ChatWorkspace.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="agent\ChatWorkspaceSearch.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>
     <ClCompile Include="agent\ChatView.cpp">

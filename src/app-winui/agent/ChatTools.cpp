@@ -1,6 +1,8 @@
 #include "pch.h"
-#include "agent/ChatTools.h"
-#include "storage/JsonRecords.h"
+#include "agent/ChatDocumentTools.h"
+#include "agent/ChatWorkspace.h"
+#include "agent/ChatWorkspaceSearch.h"
+#include "storage/RecordId.h"
 #include "workspace/WorkspaceFileKind.h"
 #include <wil/resource.h>
 
@@ -21,16 +23,27 @@ namespace winrt::Folia::chat {
             return static_cast<std::size_t>(offset);
         }
 
+        bool IsUtf8Text(std::string_view bytes) {
+            if (bytes.empty()) return true;
+            return !bytes.contains('\0') && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+                static_cast<int>(bytes.size()), nullptr, 0) != 0;
+        }
+
+        // Look at the first byte after the requested range. A chunk ending
+        // mid-scalar leaves that entire character for the following read.
+        std::size_t Utf8Boundary(std::string_view text, std::size_t limit) {
+            if (limit >= text.size()) return text.size();
+            while (limit && (static_cast<unsigned char>(text[limit]) & 0xc0) == 0x80) --limit;
+            return limit;
+        }
+
         Json Page(std::string_view text, std::size_t offset, bool more = false) {
             if (offset > text.size()) return Error("Offset outside source");
-            auto end = (std::min)(text.size(), offset + pageBytes);
-            while (end < text.size() && end > offset && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
-            auto chunk = text.substr(offset, end - offset);
-            if (chunk.find('\0') != chunk.npos) return Error("Only UTF-8 text is supported");
-            std::string utf8(chunk);
-            if (!utf8.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(),
-                static_cast<int>(utf8.size()), nullptr, 0) == 0) return Error("Only UTF-8 text is supported");
-            Json result{{"text", std::move(utf8)}};
+            auto remaining = text.substr(offset);
+            auto chunk = remaining.substr(0, Utf8Boundary(remaining, pageBytes));
+            if ((!remaining.empty() && chunk.empty()) || !IsUtf8Text(chunk)) return Error("Only UTF-8 text is supported");
+            auto end = offset + chunk.size();
+            Json result{{"text", std::string(chunk)}};
             result["next_offset"] = end < text.size() || more ? Json(end) : Json(nullptr);
             return result;
         }
@@ -49,164 +62,90 @@ namespace winrt::Folia::chat {
             auto end = pos + (std::min)(size - pos, std::size_t{8 * 1024 * 1024});
             while (pos < end && !stop.stop_requested()) {
                 auto length = (std::min)(end - pos, std::size_t{64 * 1024});
-                auto text = read(pos, (std::min)(size - pos, length + query.size() + 96));
-                if (text.size() < length) return Error("Document changed during search");
-                if (text.find('\0') != text.npos) return Error("Only UTF-8 text is supported");
-                for (auto at = text.find(query); at < length; at = text.find(query, at + query.size())) {
+                const bool lastChunk = length == end - pos;
+                const auto overlap = length + query.size() + 96;
+                auto bytes = read(pos, (std::min)(size - pos, overlap + 1));
+                if (bytes.size() < length) return Error("Document changed during search");
+                std::string_view text(bytes);
+                text = text.substr(0, Utf8Boundary(text, overlap));
+                if (text.size() < length || !IsUtf8Text(text)) return Error("Only UTF-8 text is supported");
+                const auto consumed = Utf8Boundary(text, length);
+                if (!consumed) break;
+                for (auto at = text.find(query); at < consumed; at = text.find(query, at + query.size())) {
                     auto first = at > 72 ? at - 72 : 0;
                     while (first < at && (static_cast<unsigned char>(text[first]) & 0xc0) == 0x80) ++first;
-                    auto last = (std::min)(text.size(), at + query.size() + 88);
-                    while (last > at && last < text.size() && (static_cast<unsigned char>(text[last]) & 0xc0) == 0x80) --last;
+                    auto last = Utf8Boundary(text, at + query.size() + 88);
                     hits.push_back({{"offset", pos + at}, {"snippet", std::string(text.substr(first, last - first))}});
                     if (hits.size() == 12) {
                         auto next = pos + at + query.size();
                         return {{"matches", hits}, {"next_offset", next < size ? Json(next) : Json(nullptr)}};
                     }
                 }
-                pos += length;
+                pos += consumed;
+                if (lastChunk) break;
             }
             return {{"matches", hits}, {"next_offset", pos < size ? Json(pos) : Json(nullptr)}};
         }
 
-        std::wstring FinalPath(HANDLE handle) {
-            constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-            auto size = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
-            if (!size) throw std::runtime_error("Unresolvable file path");
-            std::wstring result(size, L'\0');
-            auto length = GetFinalPathNameByHandleW(handle, result.data(), size, flags);
-            if (!length || length >= size) throw std::runtime_error("Unresolvable file path");
-            result.resize(length);
-            return result;
+        Json ReadFilePage(ChatWorkspace::File const& file, Json const& args) {
+            auto offset = Offset(args);
+            if (offset > file.Size()) return Error("Offset outside file");
+            auto bytes = file.Read(offset, pageBytes + 4);
+            auto page = Page(bytes, 0, offset + bytes.size() < file.Size());
+            if (auto next = page.find("next_offset"); next != page.end() && !next->is_null())
+                *next = offset + next->get<std::size_t>();
+            return page;
         }
 
-        class Folder {
-        public:
-            explicit Folder(std::filesystem::path path)
-                : root_(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr)),
-                  path_(root_ ? FinalPath(root_.get()) : throw std::runtime_error("Could not open workspace")) {}
+        Json EditsSchema() {
+            Json item{{"type", "object"}, {"additionalProperties", false}, {"required", {"old_text", "new_text"}},
+                {"properties", {
+                    {"old_text", {{"type", "string"}, {"description", "Unique exact Markdown, including markers, whitespace and context. Empty only for an empty document."}}},
+                    {"new_text", {{"type", "string"}, {"description", "Literal replacement Markdown. Use an empty string for deletion."}}}
+                }}};
+            return {{"type", "array"}, {"items", std::move(item)}, {"minItems", 1},
+                {"description", "Non-overlapping replacements against the same original. Escape literal backslashes in JSON."}};
+        }
 
-            Json Read(Json const& args) const {
-                auto file = Open(args.at("path").get<std::string>(), GENERIC_READ);
-                FILE_STANDARD_INFO info{};
-                if (GetFileType(file.get()) != FILE_TYPE_DISK ||
-                    !GetFileInformationByHandleEx(file.get(), FileStandardInfo, &info, sizeof(info)) || info.Directory)
-                    return Error("Use a workspace text file");
-                auto offset = Offset(args);
-                if (std::cmp_greater(offset, info.EndOfFile.QuadPart)) return Error("Offset outside file");
-                LARGE_INTEGER start{};
-                start.QuadPart = offset;
-                std::array<char, pageBytes + 4> data{};
-                DWORD count = 0;
-                if (!SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) ||
-                    !ReadFile(file.get(), data.data(), static_cast<DWORD>(data.size()), &count, nullptr))
-                    return Error("Could not read workspace file");
-                auto page = Page(std::string_view(data.data(), count), 0, std::cmp_less(offset + count, info.EndOfFile.QuadPart));
-                if (auto next = page.find("next_offset"); next != page.end() && !next->is_null())
-                    *next = offset + next->get<std::size_t>();
-                return page;
-            }
-
-            Json Find(Json const& args, std::stop_token stop) const {
-                auto file = Open(args.at("path").get<std::string>(), GENERIC_READ);
-                LARGE_INTEGER size{};
-                if (GetFileType(file.get()) != FILE_TYPE_DISK || !GetFileSizeEx(file.get(), &size))
-                    return Error("Use a workspace text file");
-                return Search(args, static_cast<std::size_t>(size.QuadPart), [&](std::size_t pos, std::size_t length) {
-                    LARGE_INTEGER start{};
-                    start.QuadPart = pos;
-                    std::string text(length, '\0');
-                    DWORD count{};
-                    if (!SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) ||
-                        !ReadFile(file.get(), text.data(), static_cast<DWORD>(length), &count, nullptr))
-                        throw std::runtime_error("Could not read workspace file");
-                    text.resize(count);
-                    return text;
-                }, stop);
-            }
-
-            bool Viewable(std::string const& relative) const {
-                auto file = Open(relative, GENERIC_READ);
-                FILE_STANDARD_INFO info{};
-                if (GetFileType(file.get()) != FILE_TYPE_DISK ||
-                    !GetFileInformationByHandleEx(file.get(), FileStandardInfo, &info, sizeof(info)) || info.Directory) return false;
-                if (ClassifyWorkspaceFile(std::filesystem::path(std::wstring(to_hstring(relative)))) != WorkspaceFileKind::Other) return true;
-                std::array<char, pageBytes + 4> buffer{};
-                DWORD count{};
-                if (!ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) return false;
-                return !Page(std::string_view(buffer.data(), count), 0).contains("error");
-            }
-
-            Json List(Json const& args, std::stop_token stop, std::wstring_view prefix = {}) const {
-                auto file = Open(args.value("path", "."), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES);
-                alignas(FILE_ID_BOTH_DIR_INFO) std::array<std::byte, 16384> data;
-                Json content = Json::array();
-                auto start = Offset(args);
-                std::size_t index = 0;
-                while (!stop.stop_requested()) {
-                    if (!GetFileInformationByHandleEx(file.get(), FileIdBothDirectoryInfo, data.data(), static_cast<DWORD>(data.size()))) {
-                        if (GetLastError() == ERROR_NO_MORE_FILES) break;
-                        return Error("Could not list workspace directory");
-                    }
-                    std::size_t position = 0;
-                    for (;;) {
-                        auto const& entry = *reinterpret_cast<FILE_ID_BOTH_DIR_INFO const*>(data.data() + position);
-                        auto name = std::wstring_view(entry.FileName, entry.FileNameLength / sizeof(wchar_t));
-                        bool matches = prefix.empty() || (name.size() >= prefix.size() &&
-                            CompareStringOrdinal(name.data(), static_cast<int>(prefix.size()), prefix.data(), static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL);
-                        if (matches && name != L"." && name != L".." && index++ >= start) {
-                            if (content.size() == 40) return {{"entries", std::move(content)}, {"next_offset", start + 40}};
-                            content.push_back({{"name", to_string(hstring(name))},
-                                {"directory", (entry.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0}});
-                        }
-                        if (!entry.NextEntryOffset) break;
-                        position += entry.NextEntryOffset;
-                    }
+        // The worker invokes tools serially. Any proposed or applied edit invalidates the
+        // pending workspace search page, which may contain pre-edit excerpts.
+        auto WriteAction(std::shared_ptr<ChatWorkspaceSearch> search, std::stop_source grant, decltype(Tool::invoke) action) {
+            return [search, grant, action = std::move(action)](Json const& args, std::stop_token stop) -> Json {
+                if (stop.stop_requested()) return Error("Cancelled");
+                if (grant.stop_requested()) return Error("The chat moved. Ask the user to start a new turn to edit.");
+                // Stopping generation cancels this operation, not the window's
+                // edit grant or proposals already placed in the review queue.
+                std::stop_source operation;
+                auto cancel = [&] { operation.request_stop(); };
+                std::stop_callback user(stop, cancel);
+                std::stop_callback moved(grant.get_token(), cancel);
+                try {
+                    auto result = action(args, operation.get_token());
+                    auto status = result.value("status", "");
+                    if (status == "applied" || status == "proposed") *search = {};
+                    return result;
+                } catch (Json::exception const&) {
+                    return Error("Check the document tool arguments and types.");
+                } catch (std::invalid_argument const& e) {
+                    return Error(e.what());
+                } catch (std::runtime_error const& e) {
+                    return Error(e.what());
+                } catch (hresult_error const&) {
+                    return Error("The editor could not open or change this document.");
                 }
-                return {{"entries", std::move(content)}, {"next_offset", nullptr}};
-            }
+            };
+        }
 
-        private:
-            wil::unique_hfile Open(std::string const& relative, DWORD access) const {
-                if (relative.empty() || relative.size() > 2'000 || relative.find_first_of(":\0", 0, 2) != relative.npos)
-                    throw std::invalid_argument("Invalid workspace path");
-                std::filesystem::path tail(std::wstring(to_hstring(relative)));
-                if (tail.has_root_path() || std::ranges::any_of(tail, [](auto const& part) { return part == L".."; }))
-                    throw std::invalid_argument("Use a relative path inside the workspace");
-                tail = tail.lexically_normal().make_preferred();
-                auto path = std::filesystem::path(path_);
-                if (tail != L".") path /= tail;
-                wil::unique_hfile file(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-                if (!file) throw std::runtime_error("Could not open workspace path");
-                auto actual = FinalPath(file.get());
-                // Use the resolved path of the same handle subsequently read. Case-sensitive
-                // comparison also prevents aliasing siblings in a case-sensitive NTFS directory.
-                if (actual != path_ && !(actual.starts_with(path_) &&
-                    (path_.ends_with(L'\\') || (actual.size() > path_.size() && actual[path_.size()] == L'\\'))))
-                    throw std::runtime_error("Path outside workspace");
-                return file;
-            }
-
-            wil::unique_hfile root_;
-            std::wstring path_;
-        };
+        std::size_t TabId(Json const& args) {
+            auto const& id = args.at("id");
+            if (!id.is_number_integer() || id <= 0) throw std::invalid_argument("Use an ID from list_open_tabs.");
+            return id.get<std::size_t>();
+        }
 
         Tool Define(char const* name, char const* description, Json properties, Json required, decltype(Tool::invoke) invoke) {
             return {{name, description, {{"type", "object"}, {"properties", std::move(properties)},
                        {"required", std::move(required)}, {"additionalProperties", false}}}, std::move(invoke)};
         }
-    }
-
-    std::vector<std::string> FindWorkspaceMentions(std::filesystem::path const& root, std::string const& prefix, std::stop_token stop) {
-        auto slash = prefix.find_last_of('/');
-        auto parent = slash == prefix.npos ? std::string{} : prefix.substr(0, slash + 1);
-        auto leaf = to_hstring(prefix.substr(parent.size()));
-        auto entries = Folder(root).List({{"path", parent.empty() ? "." : parent}}, stop, leaf);
-        std::vector<std::string> matches;
-        for (auto const& item : entries.value("entries", Json::array()))
-            matches.push_back(parent + item.at("name").get<std::string>() + (item.at("directory").get<bool>() ? "/" : ""));
-        return matches;
     }
 
     std::optional<ReferenceTarget> ResolveDocumentLink(std::string_view link, std::span<const folia::ai::agent::DocumentReference> docs) {
@@ -232,7 +171,8 @@ namespace winrt::Folia::chat {
         return ReferenceTarget{*doc, location};
     }
 
-    std::vector<Tool> MakeTools(std::optional<std::vector<OpenTab>> tabs, std::filesystem::path const& folder, OnReference onReference) {
+    std::vector<Tool> MakeTools(std::optional<std::vector<OpenTab>> tabs, std::filesystem::path const& folder, OnReference onReference,
+        DocumentTools edits) {
         using Ref = folia::ai::agent::DocumentReference;
         auto docs = std::make_shared<std::vector<Ref>>();
         auto link = [docs, onReference](Ref const& doc) {
@@ -256,43 +196,71 @@ namespace winrt::Folia::chat {
         };
         std::vector<Tool> tools;
         Json offset{{"type", "integer"}, {"description", "Omit for the first page. Use next_offset for the next page."}};
-        if (tabs) {
-            auto source = std::make_shared<std::vector<OpenTab> const>(std::move(*tabs));
-            auto snapshot = [source, cachedId = std::size_t{}, cached = TabSnapshot{}](Json const& args, std::stop_token stop) mutable -> TabSnapshot const& {
-                auto id = args.at("id").get<std::size_t>();
-                if (!id || id > source->size() || !source->at(id - 1).read) throw std::runtime_error("Tab unavailable");
-                if (id != cachedId) {
-                    cached = source->at(id - 1).read(stop);
-                    cachedId = id;
+        const bool editing = bool(edits.submit);
+        const bool staging = editing && bool(edits.stageDocument);
+        auto grant = edits.grant;
+        auto documents = std::make_shared<TurnDocuments>(tabs ? std::move(*tabs) : std::vector<OpenTab>{}, std::move(edits), link);
+        auto workspace = folder.empty() ? nullptr : std::make_shared<ChatWorkspace>(folder);
+        documents->Restore([&](auto const& path) { return workspace && workspace->Allows(path); });
+        auto recursive = std::make_shared<ChatWorkspaceSearch>();
+        auto readTab = [documents, link, cited](std::size_t id, Json const& args, std::stop_token stop, bool search) {
+            auto const& snapshot = documents->Read(id, stop);
+            std::string_view text(snapshot.text);
+            auto result = search
+                ? Search(args, text.size(), [text](auto at, auto length) { return text.substr(at, length); }, stop)
+                : Page(text, Offset(args));
+            if (result.contains("error")) return result;
+            if (documents->Proposed(id)) {
+                // The offsets refer to an uncommitted draft. Real document
+                // links would take the reader to a different passage.
+                result["proposed"] = true;
+                result["id"] = id;
+                if (!search || !result.at("matches").empty()) documents->Observe(id);
+                if (search) for (auto& match : result.at("matches")) {
+                    match["proposed"] = true;
+                    match["id"] = id;
                 }
-                return cached;
-            };
-            auto get = std::make_shared<decltype(snapshot)>(std::move(snapshot));
-            auto tabLink = [source, link](Json const& args) { return link(source->at(args.at("id").get<std::size_t>() - 1).document); };
-            Json id{{"type", "integer"}};
-            tools.push_back(Define("list_open_tabs", "List Folia Markdown tabs. Supply offset to continue.",
-                {{"offset", offset}}, Json::array(), [source, link](auto const& args, auto) {
+                return result;
+            }
+            if (search && result.at("matches").empty()) return result;
+            documents->Observe(id);
+            return cited(std::move(result), link(documents->Tabs()[id - 1].document), search ? 0 : Offset(args));
+        };
+        if (tabs || staging) {
+            Json id{{"type", "integer"}, {"minimum", 1}};
+            tools.push_back(Define("list_open_tabs", "List accessible Folia Markdown tabs and drafts for this turn. Supply offset to continue.",
+                {{"offset", offset}}, Json::array(), [documents, link](auto const& args, auto) {
                     Json items = Json::array();
+                    auto tabs = documents->Tabs();
                     auto index = Offset(args);
-                    for (; index < source->size() && items.size() < 32; ++index)
-                        items.push_back({{"id", index + 1}, {"title", source->at(index).title}, {"readable", bool(source->at(index).read)}, {"link", link(source->at(index).document)}});
-                    return Json{{"tabs", items}, {"next_offset", index < source->size() ? Json(index) : Json(nullptr)}};
+                    for (; index < tabs.size() && items.size() < 32; ++index) {
+                        auto const& tab = tabs[index];
+                        if (tab.title.empty() && !tab.read) continue;
+                        bool proposed = documents->Proposed(index + 1);
+                        Json item{{"id", index + 1}, {"title", tab.title}, {"readable", proposed || bool(tab.read)}};
+                        if (proposed) item["proposed"] = true;
+                        else item["link"] = link(tab.document);
+                        items.push_back(std::move(item));
+                    }
+                    return Json{{"tabs", items}, {"next_offset", index < tabs.size() ? Json(index) : Json(nullptr)}};
                 }));
             tools.push_back(Define("read_open_tab", "Read Markdown at a UTF-8 byte offset, including unsaved edits.",
-                {{"id", id}, {"offset", offset}}, Json::array({"id"}), [get, cited, tabLink](Json const& args, auto stop) {
-                    return cited(Page((*get)(args, stop).text, Offset(args)), tabLink(args), Offset(args));
+                {{"id", id}, {"offset", offset}}, Json::array({"id"}), [readTab](Json const& args, auto stop) {
+                    return readTab(TabId(args), args, stop, false);
                 }));
             auto search = folia::ai::agent::SearchQueryProperties();
             search["id"] = id;
             search["offset"] = offset;
             tools.push_back(Define("search_open_tab", "Find literal text throughout an open document. Matches include snippets and byte offsets for read_open_tab.",
-                std::move(search), Json::array({"id", "query"}), [get, cited, tabLink](Json const& args, auto stop) {
-                    std::string_view text((*get)(args, stop).text);
-                    return cited(Search(args, text.size(), [text](auto at, auto length) { return text.substr(at, length); }, stop), tabLink(args), 0);
+                std::move(search), Json::array({"id", "query"}), [readTab](Json const& args, auto stop) {
+                    return readTab(TabId(args), args, stop, true);
                 }));
             tools.push_back(Define("outline_open_tab", "List parsed Markdown headings and levels. Search a heading to locate its section.",
-                {{"id", id}, {"offset", offset}}, Json::array({"id"}), [get, tabLink](Json const& args, auto stop) {
-                    auto const& outline = (*get)(args, stop).outline;
+                {{"id", id}, {"offset", offset}}, Json::array({"id"}), [documents, link](Json const& args, auto stop) {
+                    auto tab = TabId(args);
+                    if (documents->Proposed(tab))
+                        return Error("This proposal has no rendered outline yet. Read or search its proposed content.");
+                    auto const& outline = documents->Read(tab, stop).outline;
                     Json items = Json::array();
                     auto index = Offset(args);
                     for (; index < outline.size() && items.size() < 32; ++index) {
@@ -301,41 +269,83 @@ namespace winrt::Folia::chat {
                         while (length < heading.size() && length && (static_cast<unsigned char>(heading[length]) & 0xc0) == 0x80) --length;
                         items.push_back({{"level", level}, {"heading", heading.substr(0, length)}});
                     }
-                    return Json{{"headings", items}, {"link", tabLink(args)}, {"next_offset", index < outline.size() ? Json(index) : Json(nullptr)}};
+                    return Json{{"headings", items}, {"link", link(documents->Tabs()[tab - 1].document)},
+                        {"next_offset", index < outline.size() ? Json(index) : Json(nullptr)}};
                 }));
-            for (auto& tool : tools) tool.target = [source](Json const& args) {
+            if (editing) {
+                tools.push_back(Define("edit_open_tab", "Submit one exact batch against the latest tab or proposed draft. Only status applied changes a real tab.",
+                    {{"id", id}, {"edits", EditsSchema()}}, Json::array({"id", "edits"}),
+                    WriteAction(recursive, grant, [documents](Json const& args, auto stop) {
+                        return documents->Edit(TabId(args), args, stop);
+                    })));
+            }
+            for (auto& tool : tools) tool.target = [documents](Json const& args) {
                 auto id = args.value("id", std::int64_t{});
-                return id > 0 && std::cmp_less_equal(id, source->size()) ? source->at(id - 1).title : std::string{};
+                auto tabs = documents->Tabs();
+                return id > 0 && std::cmp_less_equal(id, tabs.size()) ? tabs[id - 1].title : std::string{};
             };
         }
-        if (!folder.empty()) {
-            auto workspace = std::make_shared<Folder>(folder);
-            auto citeFile = [folder, link, cited](Json value, Json const& args) {
-                if (value.contains("error")) return value;
-                auto path = (folder / std::filesystem::path(std::wstring(to_hstring(args.at("path").get<std::string>())))).lexically_normal();
-                return cited(std::move(value), link({{}, to_string(hstring(path.native()))}), Offset(args));
+        if (workspace) {
+            auto readFile = [workspace, documents, readTab, link, cited, staging](Json const& args, std::stop_token stop, bool search) {
+                auto file = workspace->OpenFile(args.at("path").get<std::string>());
+                if (auto id = documents->Find(file.path)) return readTab(*id, args, stop, search);
+                auto result = search
+                    ? Search(args, file.Size(), [&](auto at, auto length) { return file.Read(at, length); }, stop)
+                    : ReadFilePage(file, args);
+                if (result.contains("error") || (search && result.at("matches").empty())) return result;
+                if (staging) workspace->Observe(file);
+                return cited(std::move(result), link({{}, to_string(hstring(file.path.native()))}), Offset(args));
             };
             Json path{{"type", "string"}, {"description", "Workspace-relative path"}};
             tools.push_back(Define("list_workspace", "List a page of directory entries. Omit path for the root directory.",
                 {{"path", path}, {"offset", offset}}, Json::array(), [workspace](auto const& args, auto stop) { return workspace->List(args, stop); }));
             tools.push_back(Define("read_workspace_file", "Read a page of a UTF-8 text file within the approved workspace.",
-                {{"path", path}, {"offset", offset}}, Json::array({"path"}), [workspace, citeFile](auto const& args, auto) { return citeFile(workspace->Read(args), args); }));
+                {{"path", path}, {"offset", offset}}, Json::array({"path"}), [readFile](auto const& args, auto stop) { return readFile(args, stop, false); }));
             auto search = folia::ai::agent::SearchQueryProperties();
             search["path"] = path;
             search["offset"] = offset;
             tools.push_back(Define("search_workspace_file", "Find literal text in a workspace file and return matching snippets and UTF-8 byte offsets.",
                 std::move(search), Json::array({"path", "query"}),
-                [workspace, citeFile](auto const& args, auto stop) { return citeFile(workspace->Find(args, stop), args); }));
+                [readFile](auto const& args, auto stop) { return readFile(args, stop, true); }));
             tools.push_back(Define("link_workspace_file", "Get a clickable Folia link to a file. Set line to a one-based source line when known.",
                 {{"path", path}, {"line", {{"type", "integer"}, {"minimum", 1}}}}, Json::array({"path"}),
-                [workspace, citeFile](Json const& args, auto) {
-                    if (!workspace->Viewable(args.at("path").get<std::string>())) return Error("This file cannot be displayed in Folia");
+                [workspace, documents, link](Json const& args, auto) -> Json {
+                    auto file = workspace->OpenFile(args.at("path").get<std::string>());
+                    if (auto id = documents->Find(file.path); id && documents->Proposed(*id))
+                        return Error("A proposed draft has no document link until applied.");
+                    if (ClassifyWorkspaceFile(file.path) == WorkspaceFileKind::Other && ReadFilePage(file, Json::object()).contains("error"))
+                        return Error("This file cannot be displayed in Folia");
                     auto line = args.value("line", std::int64_t{1});
                     if (line < 1) return Error("Line numbers start at one");
-                    auto result = citeFile(Json::object(), args);
-                    if (args.contains("line")) result["link"] = result["link"].get<std::string>() + "#L" + std::to_string(line);
-                    return result;
+                    auto uri = link({{}, to_string(hstring(file.path.native()))});
+                    if (args.contains("line")) uri += "#L" + std::to_string(line);
+                    return {{"link", std::move(uri)}};
                 }));
+            auto recursiveArgs = folia::ai::agent::SearchQueryProperties();
+            recursiveArgs["path"] = path;
+            recursiveArgs["cursor"] = {{"type", "string"}, {"description", "Previous next_cursor, keeping query and path unchanged."}};
+            tools.push_back(Define("search_workspace", "Search literal text recursively in .md, .markdown and .txt files. Omit path for the whole workspace. Follow next_cursor even for empty pages.",
+                std::move(recursiveArgs), Json::array({"query"}), [recursive, workspace, readFile](Json const& args, auto stop) {
+                    return recursive->Find(args, stop,
+                        [&](std::string const& path) { return workspace->Enumerate(path); },
+                        [&](Json const& query) { return readFile(query, stop, true); });
+                }));
+            if (staging) {
+                tools.push_back(Define("edit_workspace_file", "Submit a batch against the current Markdown file or its latest proposed draft. Only applied changes open a real tab.",
+                    {{"path", path}, {"edits", EditsSchema()}}, Json::array({"path", "edits"}),
+                    WriteAction(recursive, grant, [workspace, documents](Json const& args, auto stop) {
+                        return workspace->Edit(args, *documents, stop);
+                    })));
+            }
+        }
+        if (staging) {
+            tools.push_back(Define("create_document", "Submit a new unsaved Markdown draft. Use the returned ID for follow-up edits, including while proposed.",
+                {{"title", {{"type", "string"}, {"description", "Suggested Markdown filename without a directory."}}},
+                 {"content", {{"type", "string"}, {"description", "Initial Markdown source."}}}},
+                Json::array({"title", "content"}), WriteAction(recursive, grant, [documents](Json const& args, auto stop) {
+                    return documents->Create(args, stop);
+                })));
+            tools.back().target = [](Json const& args) { return DraftName(args.at("title").get<std::string>()); };
         }
         return tools;
     }
