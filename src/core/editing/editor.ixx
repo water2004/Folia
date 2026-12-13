@@ -120,6 +120,13 @@ struct MarkdownStream {
     std::size_t accepted = 0;
 };
 
+// Optional metadata from the Markdown read that precedes a batch of edits.
+// An undo followed by a new edit can reuse a revision, so bind to history state.
+struct MarkdownEditSnapshot {
+    std::uint64_t content_state{};
+    std::vector<SerializedBlockRange> blocks;
+};
+
 class Editor {
 public:
     Editor() { rebuild_document_full_({}); }
@@ -489,9 +496,7 @@ public:
         patch.edits.push_back({{stream.accepted, stream.accepted}, stream.source.substr(stream.accepted), {}});
         auto applied = apply_source_document_patch(document_, stream.index, stream.source, patch);
         if (!applied) return {};
-        const auto [first, last] = stream.index.current_region(document_, applied->region);
-        auto projection = serialize_markdown_region_projection(document_, first, last);
-        stream.index.replace(applied->region, document_, projection, first, last);
+        applied->update_projection(stream.index, document_);
         stream.accepted = stream.source.size();
         auto const& tx = applied->transaction;
         auto change = summarize_document_change(tx.operations, true, tx.revision_before, tx.revision_after);
@@ -544,6 +549,35 @@ public:
         const auto revision = source_view_->editor.revision();
         if (!source_view_->editor.replace_all(replacements)) return false;
         return source_view_->editor.revision() == revision || commit_source_patch_();
+    }
+
+    std::string markdown_snapshot_utf8(MarkdownEditSnapshot& snapshot) const {
+        MarkdownEditSnapshot captured{content_state()};
+        std::string text;
+        if (source_view_) {
+            text = cps_to_utf8(source_view_->editor.source());
+            for (const auto& block : source_view_->index.blocks())
+                captured.blocks.push_back({block.id, block.begin, block.end});
+        } else {
+            text = serialize_markdown_with_boundaries(document_, captured.blocks);
+        }
+        snapshot = std::move(captured);
+        return text;
+    }
+
+    bool apply_document_edits(std::span<const SourceReplacement> edits, const MarkdownEditSnapshot& snapshot = {}) {
+        if (edits.empty() || (snapshot.content_state && snapshot.content_state != content_state())) return false;
+        if (source_view_)
+            return source_view_->editor.apply_document_edits(edits) && commit_source_patch_();
+
+        const auto computed = snapshot.content_state ? std::vector<SerializedBlockRange>{} : markdown_block_boundaries(document_);
+        auto transaction = replace_markdown_ranges(document_, selection(), edits, snapshot.content_state ? snapshot.blocks : computed);
+        if (!transaction) return false;
+        transaction->selection_after = snap_display_math_selection(document_, transaction->selection_after);
+        document_history_.push(*transaction);
+        rendered_selection_ = transaction->selection_after;
+        finish_source_patch_(*transaction);
+        return true;
     }
 
     bool execute_command(const Command& cmd) {
@@ -964,21 +998,24 @@ private:
         auto patch=view.editor.take_patch();
         if (!patch) return false;
         const auto selected_before=view.index.capture(patch->selection_before);
-        auto applied=apply_exact_source_document_patch(document_,view.index,view.editor.source(),*patch);
+        auto applied=apply_source_document_patch(document_,view.index,view.editor.source(),*patch);
         if (!applied) {
             if (!view.editor.apply_projection_patch(*patch,false)) std::terminate();
             return false;
         }
-        const auto& edit=applied->edit;
-        const auto [first,last]=view.index.current_region(document_,edit.region);
-        view.index.replace(edit.region,document_,applied->projection,first,last);
+        applied->update_projection(view.index, document_);
         const auto selected_after=view.index.capture(patch->selection_after);
-        document_history_.push_source(edit.transaction,selected_before,selected_after);
-        last_document_change_=summarize_document_change(edit.transaction.operations,true,
-            edit.transaction.revision_before,edit.transaction.revision_after);
-        refresh_derived_from_document_(*last_document_change_,edit.transaction.operations);
-        editable_fallback_ = document_editable_fallback(document_);
+        const auto& transaction=applied->transaction;
+        document_history_.push_source(transaction,selected_before,selected_after);
+        finish_source_patch_(transaction);
         return true;
+    }
+
+    void finish_source_patch_(const DocumentTransaction& transaction) {
+        last_document_change_=summarize_document_change(transaction.operations,true,
+            transaction.revision_before,transaction.revision_after);
+        refresh_derived_from_document_(*last_document_change_,transaction.operations);
+        editable_fallback_ = document_editable_fallback(document_);
     }
 
     bool replay_history_(bool forward) {
@@ -1011,7 +1048,7 @@ private:
                 SourcePatch patch{{std::move(*replacement)},view.editor.selection(),temporary};
                 if (!view.editor.apply_projection_patch(patch,true)) std::terminate();
             }
-            view.index.replace(*source_region,document_,projection,first,last);
+            view.index.replace(*source_region,document_,projection,last);
             if (const auto* rich=std::get_if<RenderedHistorySelection>(&selected))
                 view.editor.set_selection(projected_selection_(forward ? rich->after : rich->before));
             else {

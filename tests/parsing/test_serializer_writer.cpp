@@ -21,11 +21,19 @@ suite serializer_event_writer_tests = [] {
         SerializerLinePlanner planner(writer, arena);
         auto lines = planner.build();
         auto projected = emit_serializer_lines(arena, lines, writer.events());
-        auto text = emit_serializer_lines(arena, lines, writer.events(), false);
+        auto text = emit_serializer_lines(arena, lines, writer.events(), SerializerOutput::Text);
+        auto offsets = emit_serializer_lines(arena, lines, writer.events(), SerializerOutput::Projection);
         expect(bool(text.text == projected.text));
         expect(!projected.source_maps.empty());
         expect(text.source_maps.empty());
         expect(text.syntax_anchors.empty());
+        expect(offsets.text.empty());
+        expect(offsets.source_length == projected.text.size());
+        expect(fatal(offsets.source_maps.size() == projected.source_maps.size()));
+        for (std::size_t i = 0; i < offsets.source_maps.size(); ++i) {
+            expect(offsets.source_maps[i].owner == projected.source_maps[i].owner);
+            expect(offsets.source_maps[i].source_to_serialized == projected.source_maps[i].source_to_serialized);
+        }
     };
 
     "nested_prefix_eol_keeps_source_anchor_on_body_suffix"_test = [] {

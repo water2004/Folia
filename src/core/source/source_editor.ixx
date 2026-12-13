@@ -303,6 +303,13 @@ public:
         return replace_all_(replacements, selection_after);
     }
 
+    bool apply_document_edits(std::span<const SourceReplacement> replacements) {
+        auto patch = source_replacement_patch(source_, 0, replacements, selection_);
+        if (!patch || patch->edits.empty() || !apply_(*patch, true)) return false;
+        pending_patch_ = std::move(patch);
+        return true;
+    }
+
     bool indent() {
         if (selection_.is_caret()) return insert_text(U"    ");
         return transform_line_prefixes_(true);
@@ -321,28 +328,16 @@ private:
             if (left.range.start != right.range.start) return left.range.start < right.range.start;
             return left.range.end < right.range.end;
         });
-        for (std::size_t index = 0; index < ordered.size(); ++index) {
-            if (!ordered[index].range.valid_for(source_.size())) return false;
-            if (index > 0 && (ordered[index].range.start < ordered[index - 1].range.end
-                || ordered[index].range.start == ordered[index - 1].range.start)) return false;
-        }
-        SourcePatch patch;
-        patch.selection_before=selection_;
-        patch.selection_after=selection_after.value_or(
-            SourceSelection::caret(ordered.front().range.start+ordered.front().replacement.size()));
-        for (auto i=ordered.size();i>0;--i) {
-            const auto& edit=ordered[i-1];
-            auto removed=source_.substr(edit.range.start,edit.range.length());
-            if (removed!=edit.replacement)
-                patch.edits.push_back({edit.range,edit.replacement,std::move(removed)});
-        }
-        if (patch.edits.empty()) {
-            if (patch.selection_after.anchor > source_.size() || patch.selection_after.active > source_.size()
-                || selection_ == patch.selection_after) return false;
-            set_selection(patch.selection_after);
+        const auto after = selection_after.value_or(
+            SourceSelection::caret(ordered.front().range.start + ordered.front().replacement.size()));
+        auto patch = source_replacement_patch(source_, 0, ordered, selection_, after);
+        if (!patch) return false;
+        if (patch->edits.empty()) {
+            if (after.anchor > source_.size() || after.active > source_.size() || selection_ == after) return false;
+            set_selection(after);
             return true;
         }
-        if (!apply_(patch,true)) return false;
+        if (!apply_(*patch,true)) return false;
         pending_patch_=std::move(patch);
         return true;
     }

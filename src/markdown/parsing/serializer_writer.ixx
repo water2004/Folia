@@ -74,6 +74,7 @@ enum class SerializerPrefixRule : std::uint8_t {
 enum class SerializerMapRule : std::uint8_t {
     FullSource,
     AtomicEndpoints,
+    SyntaxOnly,
 };
 enum class SerializerRopeKind : std::uint8_t {
     SourceSpan,
@@ -103,8 +104,8 @@ struct SerializerPrefixScope {
 
 struct SerializerEvent {
     SerializerEventKind kind = SerializerEventKind::GeneratedSpan;
-    // Source points into immutable BlockNode-owned data for this serialization
-    // call. Generated owns small token text in the flat event vector.
+    // Source borrows block-owned data for this serialization. Generated owns
+    // syntax or the decoded spelling of an atomic source span.
     std::u32string const* source = nullptr;
     std::size_t source_begin = 0;
     std::size_t source_end = 0;
@@ -121,6 +122,8 @@ struct SerializerEvent {
     bool has_explicit_separator = false;
     std::u32string separator;
     std::size_t separator_offset = 0;
+
+    const std::u32string& source_text() const { return source ? *source : generated; }
 };
 
 struct SerializerRopeNode {
@@ -610,7 +613,9 @@ public:
     }
     SerializerEventId atomic_generated_span(NodeId owner, std::u32string value) {
         SerializerEvent event;
-        event.kind = SerializerEventKind::GeneratedSpan;
+        event.kind = SerializerEventKind::SourceSpan;
+        event.source_end = value.size();
+        event.full_source_size = value.size();
         event.generated = std::move(value);
         event.owner = owner;
         event.map_rule = SerializerMapRule::AtomicEndpoints;
@@ -822,20 +827,20 @@ private:
     }
 
     void append_source(SerializerEventId event_id, SerializerEvent const& event) {
-        if (event.source == nullptr) return;
+        const auto& source = event.source_text();
         if (event.map_rule == SerializerMapRule::AtomicEndpoints) {
             stack_.back().content = plan_.concat(stack_.back().content,
                 plan_.append_atomic_boundary(event.owner, false));
         }
-        const auto begin = (std::min)(event.source_begin, event.source->size());
-        const auto end = (std::clamp)(event.source_end, begin, event.source->size());
+        const auto begin = (std::min)(event.source_begin, source.size());
+        const auto end = (std::clamp)(event.source_end, begin, source.size());
         std::size_t cursor = begin;
         while (cursor < end) {
             std::size_t eol = cursor;
-            while (eol < end && (*event.source)[eol] != U'\r' && (*event.source)[eol] != U'\n') ++eol;
+            while (eol < end && source[eol] != U'\r' && source[eol] != U'\n') ++eol;
             add_source_anchor_boundaries(event, cursor, eol, stack_.back().current_line);
             if (eol > cursor) {
-                const auto rope = plan_.append_source(event_id, *event.source, cursor, eol);
+                const auto rope = plan_.append_source(event_id, source, cursor, eol);
                 stack_.back().content = plan_.concat(stack_.back().content, rope);
                 stack_.back().total_codepoints += eol - cursor;
             }
@@ -844,14 +849,14 @@ private:
                 break;
             }
             std::size_t ending_end = eol + 1;
-            if ((*event.source)[eol] == U'\r' && ending_end < end && (*event.source)[ending_end] == U'\n'
+            if (source[eol] == U'\r' && ending_end < end && source[ending_end] == U'\n'
                 && !requested_anchors_.contains({event.owner.v, ContainerAnchorPart::Source, ending_end})) {
                 ++ending_end;
             }
             add_source_anchor_boundaries(event, eol, ending_end - 1,
                 stack_.back().current_line);
             const auto ending = plan_.append_source(
-                event_id, *event.source, eol, ending_end, false);
+                event_id, source, eol, ending_end, false);
             stack_.back().total_codepoints += ending_end - eol;
             finish_line(stack_.back(), ending);
             cursor = ending_end;
@@ -859,12 +864,12 @@ private:
             // line. Leave it on that line so a later prefix is emitted before
             // its serialized position, matching prefix projection semantics.
             const auto next_line_boundary = plan_.append_source(
-                event_id, *event.source, cursor, cursor);
+                event_id, source, cursor, cursor);
             stack_.back().content = plan_.concat(stack_.back().content, next_line_boundary);
         }
         if (begin == end) {
             add_source_anchor_boundaries(event, begin, begin, stack_.back().current_line);
-            const auto empty_source = plan_.append_source(event_id, *event.source, begin, end);
+            const auto empty_source = plan_.append_source(event_id, source, begin, end);
             stack_.back().content = plan_.concat(stack_.back().content, empty_source);
         } else add_source_anchor_boundaries(event, end, end, stack_.back().current_line);
         if (event.map_rule == SerializerMapRule::AtomicEndpoints) {
@@ -874,11 +879,6 @@ private:
     }
 
     void append_generated(SerializerEventId event_id, std::u32string const& value) {
-        const auto& event = writer_.events()[event_id];
-        if (event.map_rule == SerializerMapRule::AtomicEndpoints) {
-            stack_.back().content = plan_.concat(stack_.back().content,
-                plan_.append_atomic_boundary(event.owner, false));
-        }
         std::size_t cursor = 0;
         while (cursor < value.size()) {
             std::size_t eol = cursor;
@@ -895,10 +895,6 @@ private:
             stack_.back().total_codepoints += ending_end - eol;
             finish_line(stack_.back(), ending);
             cursor = ending_end;
-        }
-        if (event.map_rule == SerializerMapRule::AtomicEndpoints) {
-            stack_.back().content = plan_.concat(stack_.back().content,
-                plan_.append_atomic_boundary(event.owner, true));
         }
     }
 
@@ -1095,11 +1091,14 @@ struct SerializerEmittedMap {
 
 struct SerializerEmission {
     std::u32string text;
+    std::size_t source_length = 0;
     std::vector<SerializerEmittedMap> source_maps;
     std::vector<SerializerEmittedAnchor> syntax_anchors;
     std::vector<SerializerBlockRange> blocks;
     std::optional<std::size_t> cursor;
 };
+
+enum class SerializerOutput { Text, Projection, TextAndProjection };
 
 // Final output traversal. Rope edges are numeric IDs and the traversal stack is
 // explicit, so neither output nor cleanup recurses through block depth.
@@ -1107,12 +1106,19 @@ inline SerializerEmission emit_serializer_lines(
     SerializerPlanArena const& plan,
     std::span<const SerializerLineRecordId> output_lines,
     std::span<const SerializerEvent> events,
-    bool source_mappings = true,
+    SerializerOutput output = SerializerOutput::TextAndProjection,
     std::optional<TextPosition> cursor = {}) {
     SerializerEmission result;
+    const bool source_mappings = output != SerializerOutput::Text;
+    const bool write_text = output != SerializerOutput::Projection;
     SerializerOwnerMapIndex owner_maps;
     struct PendingRope { SerializerRopeId id; };
     std::vector<PendingRope> pending;
+
+    const auto emit_text = [&](std::u32string_view value, std::size_t begin, std::size_t end) {
+        if (write_text) result.text.append(value.substr(begin, end - begin));
+        result.source_length += end - begin;
+    };
 
     auto emit_rope = [&](SerializerRopeId root) {
         if (root == no_serializer_rope) return;
@@ -1130,17 +1136,17 @@ inline SerializerEmission emit_serializer_lines(
                 const auto& value = plan.generated(node.event);
                 const auto begin = (std::min)(node.text_begin, value.size());
                 const auto end = (std::clamp)(node.text_end, begin, value.size());
-                result.text.append(value, begin, end - begin);
+                emit_text(value, begin, end);
                 continue;
             }
             if (node.kind == SerializerRopeKind::SyntaxAnchor) {
-                if (source_mappings) result.syntax_anchors.push_back({node.anchor, result.text.size()});
+                if (source_mappings) result.syntax_anchors.push_back({node.anchor, result.source_length});
                 continue;
             }
             if (node.kind == SerializerRopeKind::AtomicMapBoundary) {
-                if (source_mappings) owner_maps.atomic_boundary(node.map_owner, node.map_end_boundary, result.text.size());
+                if (source_mappings) owner_maps.atomic_boundary(node.map_owner, node.map_end_boundary, result.source_length);
                 if (cursor && !result.cursor && cursor->container_id == node.map_owner
-                    && (cursor->source_offset == 0 || node.map_end_boundary)) result.cursor = result.text.size();
+                    && (cursor->source_offset == 0 || node.map_end_boundary)) result.cursor = result.source_length;
                 continue;
             }
             if (node.event >= events.size()) continue;
@@ -1148,28 +1154,28 @@ inline SerializerEmission emit_serializer_lines(
             if (node.kind == SerializerRopeKind::GeneratedSpan) {
                 const auto begin = (std::min)(node.text_begin, event.generated.size());
                 const auto end = (std::clamp)(node.text_end, begin, event.generated.size());
-                result.text.append(event.generated, begin, end - begin);
+                emit_text(event.generated, begin, end);
                 continue;
             }
-            if (node.kind != SerializerRopeKind::SourceSpan || event.source == nullptr) continue;
+            if (node.kind != SerializerRopeKind::SourceSpan) continue;
 
-            const auto begin = (std::min)(node.text_begin, event.source->size());
-            const auto end = (std::clamp)(node.text_end, begin, event.source->size());
-            if (cursor && !result.cursor && event.owner == cursor->container_id
+            const auto& source = event.source_text();
+            const auto begin = (std::min)(node.text_begin, source.size());
+            const auto end = (std::clamp)(node.text_end, begin, source.size());
+            if (cursor && !result.cursor && event.map_rule != SerializerMapRule::SyntaxOnly
+                && event.owner == cursor->container_id
                 && cursor->source_offset >= begin
                 && (cursor->source_offset < end
                     || (cursor->source_offset == end && node.include_source_end_boundary)))
-                result.cursor = result.text.size() + (cursor->source_offset - begin);
-            if (!source_mappings || event.map_rule == SerializerMapRule::AtomicEndpoints) {
-                result.text.append(*event.source, begin, end - begin);
-            } else {
+                result.cursor = result.source_length + (cursor->source_offset - begin);
+            if (source_mappings && event.map_rule == SerializerMapRule::FullSource) {
                 for (std::size_t source_offset = begin; source_offset <= end; ++source_offset) {
                     if (source_offset == end && !node.include_source_end_boundary) break;
                     owner_maps.first_mapping(event.owner, event.full_source_size,
-                        source_offset, result.text.size() + (source_offset - begin));
+                        source_offset, result.source_length + (source_offset - begin));
                 }
-                result.text.append(*event.source, begin, end - begin);
             }
+            emit_text(source, begin, end);
         }
     };
 

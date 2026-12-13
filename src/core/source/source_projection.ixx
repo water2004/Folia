@@ -33,7 +33,7 @@ struct SourceProjectionBlock {
 namespace source_projection_detail {
 
 inline std::vector<SourceProjectionBlock> blocks(
-    const EditorDocument& document,const SerializedMarkdownProjection& projection,
+    const EditorDocument& document,const MarkdownSourceProjection& projection,
     std::size_t first,std::size_t last,std::size_t origin) {
     std::vector<SourceProjectionBlock> result;
     std::unordered_map<std::uint64_t,std::size_t> by_owner;
@@ -102,17 +102,17 @@ public:
     std::size_t end_block() const { return first_block_ + blocks_.size(); }
     const SourceProjectionBlock& block(std::size_t index) const { return blocks_[index - first_block_]; }
 
-    void reset(const EditorDocument& document,const SerializedMarkdownProjection& projection) {
+    void reset(const EditorDocument& document,const MarkdownSourceProjection& projection) {
         reset_window(document, projection, 0, document.root.children.size());
     }
 
-    void reset_window(const EditorDocument& document,const SerializedMarkdownProjection& projection,
+    void reset_window(const EditorDocument& document,const MarkdownSourceProjection& projection,
         std::size_t first, std::size_t last) {
         first_block_=first;
         preceding_=first ? document.root.children[first-1].id : NodeId{};
         following_=last<document.root.children.size() ? document.root.children[last].id : NodeId{};
         blocks_=source_projection_detail::blocks(document,projection,first,last,0);
-        size_=projection.text.size();
+        size_=projection.source_length;
         owner_roots_.clear();
         for (const auto& block:blocks_) index_owners(block);
         rebuild_root_positions();
@@ -142,21 +142,27 @@ public:
     }
 
     void replace(const SourceProjectionRegion& region,const EditorDocument& document,
-        const SerializedMarkdownProjection& projection,std::size_t first,std::size_t last) {
-        auto fresh=source_projection_detail::blocks(document,projection,first,last,region.begin);
-        for (auto i=region.first;i<region.last;++i)
+        const MarkdownSourceProjection& projection,std::size_t replacement_end) {
+        auto fresh=source_projection_detail::blocks(document,projection,region.first,replacement_end,region.begin);
+        const auto first=region.first-first_block_;
+        const auto last=region.last-first_block_;
+        for (auto i=first;i<last;++i) {
             for (const auto& map:blocks_[i].owners) owner_roots_.erase(map.container_id.v);
-        const auto delta=static_cast<std::ptrdiff_t>(projection.text.size())
+            root_positions_.erase(blocks_[i].id.v);
+        }
+        const auto delta=static_cast<std::ptrdiff_t>(projection.source_length)
             -static_cast<std::ptrdiff_t>(region.end-region.begin);
-        for (auto i=region.last;i<blocks_.size();++i) {
+        for (auto i=last;i<blocks_.size();++i) {
             blocks_[i].begin=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(blocks_[i].begin)+delta);
             blocks_[i].end=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(blocks_[i].end)+delta);
         }
-        blocks_.erase(blocks_.begin()+region.first,blocks_.begin()+region.last);
-        blocks_.insert(blocks_.begin()+region.first,std::make_move_iterator(fresh.begin()),std::make_move_iterator(fresh.end()));
+        blocks_.erase(blocks_.begin()+first,blocks_.begin()+last);
+        blocks_.insert(blocks_.begin()+first,std::make_move_iterator(fresh.begin()),std::make_move_iterator(fresh.end()));
         size_=static_cast<std::size_t>(static_cast<std::ptrdiff_t>(size_)+delta);
-        for (auto i=region.first;i<region.first+fresh.size();++i) index_owners(blocks_[i]);
-        rebuild_root_positions();
+        for (auto i=first;i<first+fresh.size();++i) index_owners(blocks_[i]);
+        const auto changed_end = first + fresh.size();
+        const auto reindex_end = changed_end == last ? changed_end : blocks_.size();
+        for (auto i=first;i<reindex_end;++i) root_positions_[blocks_[i].id.v] = i;
     }
 
     SourceViewAnchor anchor(std::size_t offset,TextAffinity affinity) const {

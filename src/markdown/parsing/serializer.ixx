@@ -126,16 +126,20 @@ struct SerializedSourceMap {
 
 using SerializedBlockRange=serializer_detail::SerializerBlockRange;
 
-struct SerializedMarkdownProjection {
-    std::u32string text;
+struct MarkdownSourceProjection {
+    std::size_t source_length = 0;
     std::vector<SerializedSourceMap> source_maps;
     // Presentation boundaries of the requested direct blocks, not a second
     // position inside an editable owner. Used to update the source view locally.
     std::vector<SerializedBlockRange> blocks;
 };
 
+struct SerializedMarkdownProjection : MarkdownSourceProjection {
+    std::u32string text;
+};
+
 inline std::optional<std::size_t> serialized_offset_for_source_position(
-    SerializedMarkdownProjection const& projection,
+    MarkdownSourceProjection const& projection,
     TextPosition position) {
     for (const auto& map : projection.source_maps) {
         if (map.container_id != position.container_id || map.source_to_serialized.empty()) continue;
@@ -146,10 +150,10 @@ inline std::optional<std::size_t> serialized_offset_for_source_position(
 }
 
 inline std::optional<TextPosition> source_position_for_serialized_offset(
-    SerializedMarkdownProjection const& projection,
+    MarkdownSourceProjection const& projection,
     std::size_t serialized_offset,
     TextAffinity affinity = TextAffinity::Downstream) {
-    serialized_offset = (std::min)(serialized_offset, projection.text.size());
+    serialized_offset = (std::min)(serialized_offset, projection.source_length);
     std::optional<TextPosition> preceding;
     std::optional<TextPosition> following;
     std::size_t preceding_offset = 0;
@@ -176,10 +180,9 @@ inline std::optional<TextPosition> source_position_for_serialized_offset(
 
 namespace serializer_facade_detail {
 
-inline SerializedMarkdownProjection to_public_projection(
-    serializer_detail::SerializerEmission emission) {
-    SerializedMarkdownProjection projection;
-    projection.text = std::move(emission.text);
+inline MarkdownSourceProjection to_source_projection(serializer_detail::SerializerEmission& emission) {
+    MarkdownSourceProjection projection;
+    projection.source_length = emission.source_length;
     projection.blocks = std::move(emission.blocks);
     projection.source_maps.reserve(emission.source_maps.size());
     for (auto& map : emission.source_maps) {
@@ -192,13 +195,17 @@ inline SerializedMarkdownProjection to_public_projection(
     return projection;
 }
 
+inline SerializedMarkdownProjection to_public_projection(serializer_detail::SerializerEmission emission) {
+    return {to_source_projection(emission), std::move(emission.text)};
+}
+
 } // namespace serializer_facade_detail
 
 // Serialize an already-structured Markdown fragment without treating it as a
 // complete-document save. Clipboard copy and local block reparse use this path.
 inline std::u32string serialize_markdown_fragment(BlockVec const& blocks,
     std::size_t begin = 0, std::size_t end = (std::numeric_limits<std::size_t>::max)()) {
-    auto emission = serializer_detail::serialize_blocks(blocks, begin, end, false);
+    auto emission = serializer_detail::serialize_blocks(blocks, begin, end, serializer_detail::SerializerOutput::Text);
     return std::move(emission.text);
 }
 
@@ -214,6 +221,14 @@ inline SerializedMarkdownProjection serialize_markdown_region_projection(
     auto emission=serializer_detail::serialize_blocks(document.root.children,begin,end);
     if (end==document.root.children.size()) serializer_detail::append_document_ending(emission,document);
     return serializer_facade_detail::to_public_projection(std::move(emission));
+}
+
+inline MarkdownSourceProjection project_markdown_region_source(
+    const EditorDocument& document, std::size_t begin, std::size_t end) {
+    using serializer_detail::SerializerOutput;
+    auto emission = serializer_detail::serialize_blocks(document.root.children, begin, end, SerializerOutput::Projection);
+    if (end == document.root.children.size()) serializer_detail::append_document_ending(emission, document, SerializerOutput::Projection);
+    return serializer_facade_detail::to_source_projection(emission);
 }
 
 struct MarkdownSourceSlice {
@@ -271,7 +286,8 @@ inline MarkdownSourceSlice serialize_markdown_slice(
     serializer_detail::SerializerPlanArena arena;
     serializer_detail::SerializerLinePlanner planner(visitor.writer(), arena);
     const auto lines = planner.build();
-    auto result = serializer_detail::emit_serializer_lines(arena, lines, visitor.writer().events(), false, cursor);
+    auto result = serializer_detail::emit_serializer_lines(arena, lines, visitor.writer().events(),
+        serializer_detail::SerializerOutput::Text, cursor);
     if (!spans.empty() && !document.cached_editable_order.empty()
         && spans.back().container_id == document.cached_editable_order.back()) {
         if (auto text = document_editable_text_view(document, spans.back().container_id);
@@ -289,11 +305,40 @@ inline SerializedMarkdownProjection serialize_markdown_projection(
 }
 
 inline std::u32string serialize_markdown_cps(EditorDocument const& document) {
-    return serializer_detail::serialize_document(document, false).text;
+    return serializer_detail::serialize_document(document, serializer_detail::SerializerOutput::Text).text;
 }
 
 inline std::string serialize_markdown(EditorDocument const& document) {
     return cps_to_utf8(serialize_markdown_cps(document));
+}
+
+// Retain only direct block boundaries from a snapshot. External Markdown
+// changes can then be localized without keeping a second copy of the text.
+inline std::string serialize_markdown_with_boundaries(
+    const EditorDocument& document, std::vector<SerializedBlockRange>& boundaries) {
+    auto emission = serializer_detail::serialize_document(document, serializer_detail::SerializerOutput::Text);
+    boundaries = std::move(emission.blocks);
+    return cps_to_utf8(emission.text);
+}
+
+// A freshly loaded document may have no captured boundaries. Stop after
+// planning its lines, before emitting any text or per-character cursor maps.
+inline std::vector<SerializedBlockRange> markdown_block_boundaries(const EditorDocument& document) {
+    serializer_detail::SerializerActionVisitor visitor;
+    visitor.serialize(document.root.children);
+    serializer_detail::SerializerPlanArena arena;
+    serializer_detail::SerializerLinePlanner planner(visitor.writer(), arena);
+    planner.build();
+    std::vector<SerializedBlockRange> result;
+    result.reserve(document.root.children.size());
+    auto remaining = planner.block_ranges();
+    for (const auto& root : document.root.children) {
+        const auto found = std::ranges::find(remaining, root.id, &SerializedBlockRange::owner);
+        if (found == remaining.end()) throw std::logic_error("missing Markdown block boundary");
+        result.push_back(*found);
+        remaining = remaining.subspan(static_cast<std::size_t>(found - remaining.begin()) + 1);
+    }
+    return result;
 }
 
 } // namespace folia

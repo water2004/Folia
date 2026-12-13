@@ -15,6 +15,12 @@ or add a history entry.
 - Source-view edits map to local source/tree operations. Reparse the affected
   region, expanding only when Markdown context changes beyond it. Preserve
   untouched block identities and exact source.
+- Source input, Markdown completion, and streamed Markdown use the same patch
+  transaction. The parser reports physical block ranges in the edited input.
+  The transaction writes leaf source or adopts the parsed blocks and their
+  original separators. Source views refresh their caret mapping without
+  generating replacement text. Tests check that saving reproduces the input
+  character for character.
 - Normal local edits and replay do not parse or serialize the whole document or
   compute a whole-tree transaction diff. Operations with genuine document-wide
   grammar dependencies may affect a wider region.

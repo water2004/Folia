@@ -7,6 +7,7 @@ import folia.markdown.block_tree;
 import folia.markdown.document_text;
 import folia.markdown.inline_cst;
 import folia.markdown.instrumentation;
+import folia.markdown.utf;
 
 using namespace folia;
 using namespace boost::ut;
@@ -47,6 +48,29 @@ suite block_fragment_plan_tests = [] {
                 }
             });
             expect(inlines);
+        }
+    };
+
+    "block fragment ranges name the exact physical bodies in the input"_test = [] {
+        for (std::u32string_view source : {
+            U"intro\r\n  \r\n\t\r\n\r\n  <p>html</p>  \r\n\r\ntail",
+            U"intro\n\n  <pre><code>value</code></pre>  \n\ntail",
+            U"$$x$$# literal\n\n\\[y\\]- literal\n",
+            U">  - \n>   quoted\n  lazy\n\n[^a]:\n\tbody\n\nend",
+            U"---\ntitle: hi\n---\n\ntext  \n\n<!-- unfinished\n\n",
+            U"> <!-- unfinished\r\n> \r\n>\r\n\r\ntail",
+            U"> [!NOTE]",
+            U"> [!TIP] Title\r\n\r\ntail",
+            U"| a | b |\r\n| --- | --- |\r\n| x | y |\r\n\r\n```\r\nbody\r\n```\r\n"
+        }) {
+            const auto fragment = parse_block_fragment(source);
+            const auto projection = serialize_markdown_fragment_projection(fragment.blocks);
+            expect(projection.text + fragment.trailing_line_ending == source) << cps_to_utf8(source);
+            expect(fatal(projection.blocks.size() == fragment.block_sources.size()));
+            for (std::size_t i = 0; i < projection.blocks.size(); ++i) {
+                expect(projection.blocks[i].begin == fragment.block_sources[i].start) << cps_to_utf8(source) << i;
+                expect(projection.blocks[i].end == fragment.block_sources[i].end) << cps_to_utf8(source) << i;
+            }
         }
     };
 };

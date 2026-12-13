@@ -7,6 +7,11 @@ export namespace folia {
 enum class MathRenderBackend { Native, SvgRasterized, PlainTextFallback };
 enum class MathDelimiter { InlineDollar, BlockDollar, InlineParen, BlockBracket, FencedMath };
 enum class TocMarkerKind { BracketToc, WikiToc };
+
+inline constexpr std::u32string_view toc_marker_spelling(TocMarkerKind kind) {
+    return kind == TocMarkerKind::WikiToc ? U"[[toc]]" : U"[TOC]";
+}
+
 enum class FrontmatterFormat { Yaml, Toml, Json };
 enum class TableAlignment { Left, Center, Right, None };
 enum class UnsupportedMarkupReason { UnsafeHtml, UnknownExtension, MalformedSyntax };

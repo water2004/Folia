@@ -931,10 +931,12 @@ inline std::optional<RecordedBlockEdit> remove_empty_display_math(
     paragraph.edit_inline_content() = make_inline({}, document, allocator);
     RecordedBlockEdit result;
     result.target = {paragraph.id, 0, TextAffinity::Downstream};
-    // The empty paragraph keeps the original slot and its first-line prefix.
-    // The remaining source anchors belonged to the deleted math lines.
+    // Keep container syntax on the empty line. A direct footnote body has
+    // only continuation indentation, which belonged to the deleted formula.
+    const auto clear_prefix = parent->kind == BlockKind::FootnoteDefinition
+        ? std::optional{parent->id} : std::nullopt;
     result.operations = document_container_source::apply_source_edit_to_ancestors(
-        document, {block.id, {0, source.source().size()}, {}});
+        document, {block.id, {0, source.source().size()}, {}}, clear_prefix);
     result.operations.emplace_back(DocumentTreeEdit{
         .kind = DocumentTreeEditKind::Remove, .parent_id = parent->id, .index = index, .before = block});
     result.operations.emplace_back(DocumentTreeEdit{

@@ -54,6 +54,43 @@ struct SourceReplacement {
     std::u32string replacement;
 };
 
+// The caller supplies ordered, disjoint edits against the same snapshot.
+// A bounded source window starts at origin in that snapshot. All positions
+// in the resulting patch, including the selection, are window-relative.
+inline std::optional<SourcePatch> source_replacement_patch(
+    std::u32string_view source, std::size_t origin, std::span<const SourceReplacement> replacements,
+    SourceSelection selection, std::optional<SourceSelection> explicit_after = {}) {
+    SourcePatch patch{{}, selection, explicit_after.value_or(selection)};
+    patch.edits.reserve(replacements.size());
+    for (auto i = replacements.size(); i > 0; --i) {
+        const auto& edit = replacements[i - 1];
+        if (edit.range.start < origin || edit.range.end < edit.range.start
+            || edit.range.end - origin > source.size()) return std::nullopt;
+        if (i < replacements.size() && (edit.range.end > replacements[i].range.start
+            || edit.range.start == replacements[i].range.start)) return std::nullopt;
+        const SourceRange local{edit.range.start - origin, edit.range.end - origin};
+        const auto removed = source.substr(local.start, local.length());
+        if (removed == edit.replacement) continue;
+        patch.edits.push_back({local, edit.replacement, std::u32string(removed)});
+        if (explicit_after) continue;
+
+        // Keep both edges of an existing selection around replaced text.
+        // At an insertion or inside the removed text the affinity chooses
+        // the side of the inserted span on which to keep the endpoint.
+        auto translate = [&](std::size_t& offset, TextAffinity affinity) {
+            if (offset < local.start || (offset == local.start && !local.empty())) return;
+            if (offset > local.end) offset = offset - local.length() + edit.replacement.size();
+            else if (affinity == TextAffinity::Downstream || (offset == local.end && !local.empty()))
+                offset = local.start + edit.replacement.size();
+            else offset = local.start;
+        };
+        auto& after = patch.selection_after;
+        translate(after.anchor, after.anchor_affinity);
+        translate(after.active, after.active_affinity);
+    }
+    return patch;
+}
+
 inline std::ptrdiff_t source_patch_delta(const SourcePatch& patch) {
     std::ptrdiff_t result=0;
     for (const auto& edit:patch.edits)

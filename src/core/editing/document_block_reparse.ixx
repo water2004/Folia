@@ -237,9 +237,10 @@ inline std::optional<BlockReparsePlan> plan_block_reparse(
     // A character edit may reclassify one direct block, but it is not an
     // implicit multi-block split command. Structural paste can explicitly
     // replace the owner with a fragment containing sibling blocks.
-    const auto exact = (scope == BlockReparseScope::Fragment || parsed.blocks.size() == 1)
-        && serialize_markdown_fragment(parsed.blocks) == source;
-    if (!exact || !target) {
+    const auto fits = (scope == BlockReparseScope::Fragment || parsed.blocks.size() == 1)
+        && !parsed.block_sources.empty()
+        && parsed.block_sources.front().start == 0 && parsed.block_sources.back().end == source.size();
+    if (!fits || !target) {
         if (!is_raw) return std::nullopt;
         parsed.blocks.clear();
         parsed.source_ranges.clear();

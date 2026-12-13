@@ -873,6 +873,9 @@
     <ClCompile Include="..\core\source\source_projection.ixx">
       <Filter>Core Modules\Source</Filter>
     </ClCompile>
+    <ClCompile Include="..\core\source\source_patch_plan.ixx">
+      <Filter>Core Modules\Source</Filter>
+    </ClCompile>
     <ClCompile Include="..\core\source\source_patch_adapter.ixx">
       <Filter>Core Modules\Source</Filter>
     </ClCompile>

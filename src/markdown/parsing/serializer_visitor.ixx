@@ -217,8 +217,10 @@ private:
         policy.rule = SerializerPrefixRule::ListItem;
         policy.nonempty_prefix = list_continuation_prefix(marker, item.kind == BlockKind::TaskListItem);
         policy.marker = std::move(marker);
-        writer_.begin_prefix_scope(item.id, item.container_source(), std::move(policy));
+        // Anchor the opening syntax on the marker's line, even when the
+        // marker is emitted on a separate line by the item prefix.
         writer_.syntax_anchor({item.id, ContainerAnchorPart::Start, 0});
+        writer_.begin_prefix_scope(item.id, item.container_source(), std::move(policy));
         Action close;
         close.kind = ActionKind::EndPrefixScope;
         close.block = &item;
@@ -352,6 +354,10 @@ private:
         if (html.source.empty()) return;
         if ((slice_ && html.source.size() > slice_->source_budget) || !html_structure_is_original(block)) {
             push_block(block, true, false, false);
+            return;
+        }
+        if (block.kind == BlockKind::HtmlContainer && block.children.empty()) {
+            writer_.source_span(block.id, html.source, 0, html.source.size(), SerializerMapRule::SyntaxOnly);
             return;
         }
         auto slots = html.content_slots;
@@ -679,7 +685,7 @@ private:
                 policy.fixed_prefix_on_first_line = false;
                 policy.nonempty_prefix = std::u32string(4, U' ');
                 policy.suppress_if_empty_body = true;
-                writer_.begin_prefix_scope(block.id, no_container_prefixes_, std::move(policy));
+                writer_.begin_prefix_scope(block.id, block.container_source(), std::move(policy));
                 Action close;
                 close.kind = ActionKind::EndPrefixScope;
                 close.block = &block;
@@ -689,7 +695,7 @@ private:
             }
             case BK::Toc:
                 writer_.atomic_generated_span(block.id,
-                    block.atomic_special().toc_marker == TocMarkerKind::WikiToc ? U"[[TOC]]" : U"[TOC]");
+                    std::u32string(toc_marker_spelling(block.atomic_special().toc_marker)));
                 return;
             case BK::Frontmatter: {
                 const auto& special = block.atomic_special();
@@ -725,17 +731,17 @@ private:
     SerializerSlice const* slice_;
     SerializerEventWriter writer_;
     std::vector<Action> actions_;
-    ContainerSource no_container_prefixes_;
 };
 
 inline SerializerEmission serialize_blocks(BlockVec const& blocks, std::size_t begin=0,
-    std::size_t end=(std::numeric_limits<std::size_t>::max)(), bool source_mappings=true) {
+    std::size_t end=(std::numeric_limits<std::size_t>::max)(),
+    SerializerOutput output=SerializerOutput::TextAndProjection) {
     SerializerActionVisitor visitor;
     visitor.serialize(blocks,begin,end);
     SerializerPlanArena arena;
     SerializerLinePlanner planner(visitor.writer(), arena);
     const auto output_lines = planner.build();
-    auto result=emit_serializer_lines(arena, output_lines, visitor.writer().events(), source_mappings);
+    auto result=emit_serializer_lines(arena, output_lines, visitor.writer().events(), output);
     std::unordered_map<std::uint64_t,SerializerBlockRange> ranges;
     for (const auto& range:planner.block_ranges()) ranges.emplace(range.owner.v,range);
     end=(std::min)(end,blocks.size());
@@ -746,15 +752,18 @@ inline SerializerEmission serialize_blocks(BlockVec const& blocks, std::size_t b
     return result;
 }
 
-inline void append_document_ending(SerializerEmission& result,const EditorDocument& document) {
-    result.text.append(document.trailing_line_ending);
+inline void append_document_ending(SerializerEmission& result,const EditorDocument& document,
+    SerializerOutput output=SerializerOutput::TextAndProjection) {
+    if (output!=SerializerOutput::Projection) result.text.append(document.trailing_line_ending);
+    result.source_length+=document.trailing_line_ending.size();
 }
 
-inline SerializerEmission serialize_document(EditorDocument const& document, bool source_mappings=true) {
+inline SerializerEmission serialize_document(EditorDocument const& document,
+    SerializerOutput output=SerializerOutput::TextAndProjection) {
     record_full_document_serialization();
     auto result = serialize_blocks(document.root.children, 0,
-        (std::numeric_limits<std::size_t>::max)(), source_mappings);
-    append_document_ending(result,document);
+        (std::numeric_limits<std::size_t>::max)(), output);
+    append_document_ending(result,document,output);
     return result;
 }
 

@@ -104,6 +104,9 @@ struct BlockFragmentSourceRange {
 
 struct ParsedBlockFragment {
     BlockVec blocks;
+    // One physical range per direct block, excluding sibling separators and
+    // the detached document ending. All offsets refer to the input fragment.
+    std::vector<SourceRange> block_sources;
     std::vector<BlockFragmentSourceRange> source_ranges;
     std::u32string trailing_line_ending;
 };
@@ -158,6 +161,7 @@ public:
     std::uint64_t node_counter = 1;
     std::vector<Diagnostic> diagnostics;
     std::vector<ParserSourceRange> source_ranges;
+    std::optional<std::vector<SourceRange>> fragment_block_sources;
     enum class Completion : std::uint8_t { Empty, Other, LineEnding };
     using LeafLine = parser_source_detail::LeafLine;
     using PhysicalLineCursor = parser_source_detail::PhysicalLineCursor;
@@ -170,7 +174,8 @@ public:
     explicit Parser(const ParseInput* in) : input(in), owned_source(utf8_to_cps(in->text)), cps(owned_source) {
         // Definitions are collected by the sole block dispatch before inline finalization.
     }
-    Parser(const ParseInput* in, std::u32string_view source) : input(in), cps(source) {}
+    Parser(const ParseInput* in, std::u32string_view source)
+        : input(in), cps(source), fragment_block_sources(std::in_place) {}
     Parser(Parser const&) = delete;
     Parser& operator=(Parser const&) = delete;
     Parser(Parser&&) = delete;
@@ -681,10 +686,12 @@ BlockVec parse_blocks(std::function<bool(const std::u32string&)> stop=nullptr,
             if (!block && open_list_item_frame()) continue;
             if (!block) block=try_parse_toc(*first);
         }
-        if (!block) block=try_parse_raw_html_block(*first);
+        std::optional<SourceRange> owned_source;
+        if (!block) block=try_parse_raw_html_block(*first,owned_source);
         if (!block) block=try_parse_paragraph(*first);
         if (!block) throw std::logic_error("block dispatch made no progress");
-        append_completed_block(container_frames[active_container_frames.back()],std::move(*block),pos);
+        append_completed_block(container_frames[active_container_frames.back()],std::move(*block),pos,
+            std::nullopt,owned_source);
         report_progress();
     }
     while (active_container_frames.size()>1) close_innermost_frame();
@@ -702,13 +709,10 @@ BlockVec parse_blocks(std::function<bool(const std::u32string&)> stop=nullptr,
 }
 
 std::u32string detached_line_ending() const {
-    // A raw leaf can own the final physical ending. Store only the ending
-    // outside the tree so subsequent edits can add a distinct break to that leaf.
-    if (container_frames.front().preceding_child_end == cps.size()) return {};
-    if (cps.ends_with(U"\r\n")) return U"\r\n";
-    if (cps.ends_with(U"\n")) return U"\n";
-    if (cps.ends_with(U"\r")) return U"\r";
-    return {};
+    // Raw leaves may own their last physical ending. The root boundary
+    // already distinguishes that ending from source outside the tree.
+    const auto end = container_frames.front().preceding_child_end.value_or(0);
+    return std::u32string(cps.substr(end));
 }
 
 
@@ -1061,9 +1065,9 @@ std::optional<BlockNode> make_html_semantic(
     const HtmlCstNode& node,
     const HtmlSourceView& source,
     std::vector<HtmlContentSlot>& slots,
-    bool allow_image_block = false) {
+    bool owns_envelope = false) {
     if (node.kind != HtmlCstKind::Element) return std::nullopt;
-    if (allow_image_block && node.tag_name == "img") {
+    if (owns_envelope && node.tag_name == "img") {
         auto image = make_html_image_block_from_element(
             node,
             next_node_id(),
@@ -1121,15 +1125,16 @@ std::optional<BlockNode> make_html_semantic(
         return rule;
     }
     if (node.tag_name == "pre") {
-        const auto raw = source.slice(node.range.start, node.range.end);
+        const auto range = owns_envelope ? SourceRange{0, source.size()} : node.range;
+        const auto raw = source.slice(range.start, range.end);
         if (!raw) throw std::logic_error("invalid HTML pre source range");
         BlockNode code;
         code.id = next_node_id();
         code.kind = BlockKind::CodeBlock;
         code.block_source = make_block_source(std::u32string(*raw), BlockSourceKind::HtmlCode);
         attach_html_element(code, node, source);
-        register_html_owner_source(code.id, source, node.range);
-        slots.push_back({code.id, node.range});
+        register_html_owner_source(code.id, source, range);
+        slots.push_back({code.id, range});
         push_html_range(code.id, node, source);
         record_completion(code.id, completion_from_source(code.block_source.source()));
         return code;
@@ -1160,13 +1165,15 @@ static std::u32string copy_leaf_line(
     return result;
 }
 
-std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
+std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first,
+    std::optional<SourceRange>& owned_source) {
     if (!first.at_logical_line_start || !leaf_line_fully_matched(first))
         return std::nullopt;
     const auto first_text = copy_leaf_line(physical_source(), first);
     const auto opening = scan_markdown_html_block_start(
         first_text, 0, first_text.size());
     if (!opening) return std::nullopt;
+    const auto physical_begin = first.content_cursor.offset;
 
     std::size_t accepted_lines = 0;
     for (std::size_t lookahead = 0; ; ++lookahead) {
@@ -1209,6 +1216,7 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
     // only that ending to the mapping accumulator. This makes consumed source
     // and content/owner source distinct before push_leaf_range indexes them.
     HtmlSourceView source(html_leaf);
+    owned_source = SourceRange{physical_begin, final_ending.begin};
     html_leaf.append(final_ending);
     const auto consumed_size = html_leaf.size();
 
@@ -1297,22 +1305,30 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
         [](const HtmlCstNode& node) { return node.status == HtmlParseStatus::Complete; });
     const bool unsafe = std::ranges::any_of(tree.nodes,
         [](const auto& node) { return html_contains_unsafe(node); });
-    if (!complete || unsafe) {
+    const auto bind_raw_source = [&](NodeId owner) {
+        register_leaf_ownership(owner, html_leaf, raw_size);
+        // A de-prefixed final line can be empty. Its original prefix still
+        // has a physical position at the end of the literal HTML source.
+        physical_ownership.add_source(owner, {{final_ending.begin, final_ending.begin}, raw_size});
+    };
+    const auto unsupported_html = [&](bool unsafe_source) {
         BlockNode unsupported;
         unsupported.id = next_node_id();
         unsupported.kind = BlockKind::UnsupportedMarkup;
         unsupported.ensure_atomic_special().raw = cps_to_utf8(raw);
-        unsupported.ensure_atomic_special().unsup_reason = unsafe
+        unsupported.ensure_atomic_special().unsup_reason = unsafe_source
             ? UnsupportedMarkupReason::UnsafeHtml
             : UnsupportedMarkupReason::MalformedSyntax;
+        bind_raw_source(unsupported.id);
         push_leaf_range(unsupported.id, html_leaf,
             {0, raw_size}, {0, raw_size});
         record_completion(unsupported.id, completion_from_utf8(unsupported.atomic_special().raw));
         diagnostics.push_back(make_diagnostic(DiagnosticSeverity::Warning,
-            unsafe ? "Unsafe HTML block is shown as text" : "Malformed HTML block is shown as text",
+            unsafe_source ? "Unsafe HTML block is shown as text" : "Malformed HTML block is shown as text",
             std::nullopt, DIAG_UNSAFE_HTML));
         return unsupported;
-    }
+    };
+    if (!complete || unsafe) return unsupported_html(unsafe);
     if (single_element && element && element->kind == HtmlCstKind::Comment) {
         BlockNode comment;
         comment.id = next_node_id();
@@ -1321,6 +1337,7 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
         html.source.assign(source.source());
         html.tree = std::move(tree);
         html.structure_shape = html_block_structure_shape(comment);
+        bind_raw_source(comment.id);
         push_leaf_range(comment.id, html_leaf,
             {0, raw_size}, {0, raw_size});
         record_completion(comment.id, completion_from_source(html.source));
@@ -1332,7 +1349,7 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
     std::string root_tag;
     if (single_element && element) {
         root_tag = element->tag_name;
-        block = make_html_semantic(*element, source, slots);
+        block = make_html_semantic(*element, source, slots, true);
     } else {
         BlockNode container;
         container.id = next_node_id();
@@ -1342,7 +1359,9 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
             {0, raw_size}, {0, raw_size});
         block = std::move(container);
     }
-    if (!block) return std::nullopt;
+    // The leaf has already consumed its source. A table or list being edited
+    // can temporarily have no recognized rows or items.
+    if (!block) return unsupported_html(false);
     if (block->kind != BlockKind::CodeBlock) {
         auto& html = block->ensure_html_special();
         html.source.assign(source.source());
@@ -1909,17 +1928,19 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
 
 
     void append_completed_block(ContainerFrame& parent,BlockNode block,std::size_t consumed_end,
-        std::optional<Completion> contribution=std::nullopt) {
+        std::optional<Completion> contribution=std::nullopt,
+        std::optional<SourceRange> owned_source=std::nullopt) {
         parent.block_dispatch_started=true;
         auto* range=source_range_for(block.id);
         if (!range) throw std::logic_error("completed block has no physical source range");
+        const auto begin=owned_source ? owned_source->start : range->source_range.start;
         // A titleless callout's header is physical source but is not a child.
         // Its first body still owns the exact header ending and any blank
         // separators. A synthetic empty body can precede that boundary.
         const bool follows_callout_header=parent.node.kind==BlockKind::Callout
-            && parent.preceding_child_end && *parent.preceding_child_end<=range->source_range.start;
+            && parent.preceding_child_end && *parent.preceding_child_end<=begin;
         if (parent.preceding_child_end && (!parent.node.children.empty() || follows_callout_header)) {
-            const auto gap=parser_source_detail::PhysicalSourceRange{*parent.preceding_child_end,range->source_range.start};
+            const auto gap=parser_source_detail::PhysicalSourceRange{*parent.preceding_child_end,begin};
             std::u32string spelling;
             std::size_t offset=0;
             for (const auto piece : prefix_exclusions.retained(gap)) {
@@ -1957,12 +1978,15 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
         const auto separator=block.separator_before ? completion_from_source(*block.separator_before) : Completion::Empty;
         const auto fact=contribution.value_or(completion(block.id));
         parent.children_completion=append_completion(parent.children_completion,separator,fact);
-        auto ending=consumed_end;
-        if (ending>range->source_range.start && fact!=Completion::LineEnding && is_line_ending_character(cps[ending-1])) {
+        auto ending=owned_source ? owned_source->end : consumed_end;
+        if (!owned_source && ending>begin && fact!=Completion::LineEnding
+            && is_line_ending_character(cps[ending-1])) {
             --ending;
-            if (ending>range->source_range.start && cps[ending]==U'\n' && cps[ending-1]==U'\r') --ending;
+            if (ending>begin && cps[ending]==U'\n' && cps[ending-1]==U'\r') --ending;
         }
         parent.preceding_child_end=ending;
+        if (fragment_block_sources && parent.node.kind==BlockKind::Document)
+            fragment_block_sources->push_back({begin,ending});
         parent.node.children.push_back(std::move(block));
     }
 
@@ -1989,7 +2013,10 @@ std::optional<BlockNode> try_parse_raw_html_block(const LeafLine& first) {
         if (!frame.prefixes.empty()) pending_container_prefixes.emplace(id.v,std::move(frame.prefixes));
         if (!active_container_frames.empty()) {
             auto& parent=container_frames[active_container_frames.back()];
-            append_completed_block(parent,std::move(frame.node),frame.source.end,contribution);
+            // A container ends where its last child's spelling ends. A child
+            // can consume a physical EOL without owning it in the saved source.
+            const SourceRange owned{frame.source.begin,frame.preceding_child_end.value()};
+            append_completed_block(parent,std::move(frame.node),frame.source.end,contribution,owned);
         }
     }
 
@@ -2324,7 +2351,9 @@ void close_innermost_frame() {
     const bool title_only=quote_state && quote_state->callout && frame.node.children.size()==1
         && frame.node.children.front().kind==BlockKind::CalloutTitle;
     if ((frame.node.children.empty() || title_only) && !std::holds_alternative<ListFrameState>(frame.state)) {
-        append_empty_frame_body(frame,title_only ? frame.source.end : frame.content.begin);
+        // The empty editing owner contributes no source beyond the content
+        // the container already consumed, including a possible callout header.
+        append_empty_frame_body(frame,frame.content.end);
         // This synthetic editing owner contributes no physical body line. The
         // document ending or following sibling owns the header's final ending.
         if (quote_state && quote_state->callout) frame.node.children.back().separator_before=U"";
@@ -2387,6 +2416,10 @@ void collapse_empty_item_opening(std::size_t item_handle) {
     const auto ending=first->ending;
     auto& opening=leaf_line_cache.front().staged_prefixes;
     std::erase_if(opening,[&](auto const& record){return record.frame_handle==item_handle;});
+    for (auto& record : opening) {
+        // This physical line has only the item marker after its outer prefixes.
+        record.prefix.binding_physical_offset=item.opening.spelling.begin;
+    }
     accept_leaf_line(*first);
     auto& continuation=leaf_line_cache.front();
     auto prefix=std::ranges::find(continuation.staged_prefixes,item_handle,
@@ -2473,12 +2506,16 @@ std::optional<BlockNode> try_parse_toc(LeafLine const& first) {
         for (std::size_t i=0;i<marker.size();++i) if (text.at(i)!=marker[i]) return false;
         return true;
     };
-    const auto length=matches(U"[TOC]") ? 5u : matches(U"[[toc]]") ? 7u : 0u;
-    if (length==0) return std::nullopt;
+    auto marker=TocMarkerKind::BracketToc;
+    if (!matches(toc_marker_spelling(marker))) {
+        marker=TocMarkerKind::WikiToc;
+        if (!matches(toc_marker_spelling(marker))) return std::nullopt;
+    }
+    const auto length=toc_marker_spelling(marker).size();
     LeafSourceAccumulator raw(physical_source()); raw.append_content_range(first,0,length);
     if (length==text.size()) raw.append_ending(first);
     BlockNode block; block.id=next_node_id(); block.kind=BlockKind::Toc;
-    block.ensure_atomic_special().toc_marker=length==5 ? TocMarkerKind::BracketToc : TocMarkerKind::WikiToc;
+    block.ensure_atomic_special().toc_marker=marker;
     push_leaf_range(block.id,raw,{0,raw.size()},{0,raw.size()});
     if (length==text.size()) accept_leaf_line(first); else accept_leaf_prefix(first,length);
     record_completion(block.id,Completion::Other);
@@ -2826,10 +2863,9 @@ bool leaf_lazy_line_can_continue_paragraph(LeafLine const& line) {
         if (close != std::u32string::npos && close + 1 < text.size()
             && text[close + 1] == U':') return false;
     }
-    if ((input->dialect.toc.bracket_toc && text.size() - text_offset >= 5
-            && std::u32string_view(text).substr(text_offset, 5) == U"[TOC]")
-        || (input->dialect.toc.wiki_toc && text.size() - text_offset >= 7
-            && std::u32string_view(text).substr(text_offset, 7) == U"[[toc]]")) return false;
+    const auto content=std::u32string_view(text).substr(text_offset);
+    if ((input->dialect.toc.bracket_toc && content.starts_with(toc_marker_spelling(TocMarkerKind::BracketToc)))
+        || (input->dialect.toc.wiki_toc && content.starts_with(toc_marker_spelling(TocMarkerKind::WikiToc)))) return false;
     return true;
 }
 
@@ -3698,11 +3734,10 @@ inline void Parser::accept_leaf_line(LeafLine const& offered) {
             const auto end=root.line(physical_line).content_end;
             quote->last_line_empty=std::ranges::all_of(root.text({content,end}),[](char32_t ch){return ch==U' '||ch==U'\t';});
         }
-        staged.prefix.binding_physical_offset=shared_prefix_anchor;
+        if (!staged.prefix.binding_physical_offset)
+            staged.prefix.binding_physical_offset=shared_prefix_anchor;
         for (const auto range : staged.prefix.spelling) prefix_exclusions.add(range);
-        if (std::holds_alternative<FootnoteFrameState>(frame.state)) {
-            for (const auto range : staged.prefix.spelling) frame.syntax_markers.push_back(range);
-        } else frame.prefixes.push_back(std::move(staged.prefix));
+        frame.prefixes.push_back(std::move(staged.prefix));
     }
     const auto content_end=root.line(physical_line).content_end;
     const auto source_end=current.ending.end;
@@ -3745,9 +3780,7 @@ inline void Parser::accept_leaf_prefix(LeafLine const& offered,std::size_t conte
         staged.prefix.binding_physical_offset=shared_prefix_anchor;
         for (const auto range : staged.prefix.spelling) prefix_exclusions.add(range);
         auto& frame=container_frames[staged.frame_handle];
-        if (std::holds_alternative<FootnoteFrameState>(frame.state)) {
-            for (const auto range : staged.prefix.spelling) frame.syntax_markers.push_back(range);
-        } else frame.prefixes.push_back(std::move(staged.prefix));
+        frame.prefixes.push_back(std::move(staged.prefix));
     }
     current.staged_prefixes.clear();
     current.content_cursor=cursor;
@@ -3885,6 +3918,7 @@ inline std::optional<ParsedBlockFragment> plan_block_fragment(
         return accepted;
     });
     if (!accepted) return std::nullopt;
+    result.block_sources = std::move(*parser.fragment_block_sources);
     result.trailing_line_ending = parser.detached_line_ending();
     result.source_ranges.reserve(parser.source_ranges.size());
     for (const auto& range : parser.source_ranges) {

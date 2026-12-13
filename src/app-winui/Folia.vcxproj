@@ -684,6 +684,9 @@
     <ClCompile Include="..\core\source\source_projection.ixx">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\core\source\source_patch_plan.ixx">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\core\source\source_patch_adapter.ixx">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

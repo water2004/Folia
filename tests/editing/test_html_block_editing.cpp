@@ -110,6 +110,42 @@ constexpr std::string_view kHtmlType7Body =
 
 suite html_block_editing_tests = [] {
 
+"source edits preserve HTML blocks without recognized rows or items"_test = [] {
+    struct HtmlCase {
+        std::u32string_view source;
+        std::u32string_view child_tag;
+        BlockKind kind;
+    };
+    for (const HtmlCase& test : {
+        HtmlCase{U"<table><tr><td>one</td></tr></table>", U"<tr>", BlockKind::Table},
+        HtmlCase{U"<ul><li>one</li></ul>", U"<li>", BlockKind::List}
+    }) {
+        const auto before = U"intro\r\n\r\n" + std::u32string(test.source) + U"\r\n\r\ntail";
+        Editor editor(cps_to_utf8(before));
+        expect(fatal(editor.document().root.children.size() == 3u));
+        expect(editor.document().root.children[1].kind == test.kind);
+        expect(fatal(editor.enter_source_mode()));
+
+        const auto offset = before.find(test.child_tag) + 1;
+        auto edited = before;
+        edited.insert(offset, U"x");
+        reset_core_operation_counters();
+        expect(fatal(editor.replace_source({offset, offset}, U"x")));
+        expect_no_global_rebuild("editing an HTML child tag");
+        expect(fatal(editor.document().root.children.size() == 3u));
+        expect(editor.document().root.children[1].kind == BlockKind::UnsupportedMarkup);
+        expect(serialize_markdown_cps(editor.document()) == edited);
+        expect(fatal(editor.undo()));
+        expect(editor.document().root.children[1].kind == test.kind);
+        expect(serialize_markdown_cps(editor.document()) == before);
+        expect(fatal(editor.redo()));
+        expect(serialize_markdown_cps(editor.document()) == edited);
+        expect(fatal(editor.replace_source({offset, offset + 1}, U"")));
+        expect(editor.document().root.children[1].kind == test.kind);
+        expect(serialize_markdown_cps(editor.document()) == before);
+    }
+};
+
 "adjacent_html_roots_keep_exact_source_and_local_edit_history"_test = [] {
     const std::string source = "<p align='center'>one</p>\n<p align='right'>two</p>";
     Editor editor{source};

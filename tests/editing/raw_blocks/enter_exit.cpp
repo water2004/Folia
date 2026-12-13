@@ -329,6 +329,8 @@ suite editing_raw_blocks_enter_exit_tests = [] {
         std::pair{"> [!NOTE] Title\n>$$\n>\n>$$\n> tail\n", "> [!NOTE] Title\n>\n> tail\n"},
         std::pair{"[^n]: Initial\n\n    \\[\n\n    \\]\n    tail\n\nUse [^n].\n",
             "[^n]: Initial\n\n\n    tail\n\nUse [^n].\n"},
+        std::pair{"[^n]: Initial\r\n\r\n\t\\[\r\n\r\n\t\\]\r\n\ttail\r\n\r\nUse [^n].\r\n",
+            "[^n]: Initial\r\n\r\n\r\n\ttail\r\n\r\nUse [^n].\r\n"},
     };
     for (const auto& [source, expected] : fixtures)
     for (const auto command : {CommandKind::DeleteBackward, CommandKind::DeleteForward}) {

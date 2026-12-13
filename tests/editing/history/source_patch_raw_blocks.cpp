@@ -42,6 +42,47 @@ using namespace boost::ut;
 
 suite editing_history_source_patch_raw_blocks_tests = [] {
 
+    "display math source edits preserve the blank lines after a newly opened formula"_test=[] {
+        constexpr std::u32string_view preceding=U"\\[\na\n\\]\n\n";
+        const auto offset=preceding.size();
+        for (std::u32string_view following:{U"\\[\nb\n\\]\n",U""})
+        for (bool source_mode:{false,true}) {
+            auto source=std::u32string(preceding)+std::u32string(128,U'\n')+std::u32string(following);
+            Editor editor(cps_to_utf8(source));
+            const auto projection=serialize_markdown_projection(editor.document());
+            const auto blank=source_position_for_serialized_offset(projection,offset);
+            expect(fatal(blank && serialized_offset_for_source_position(projection,*blank)==offset));
+            editor.set_caret(*blank);
+            for (auto character:{U'\\',U'['}) {
+                auto input=Command::InsertText(std::u32string(1,character));
+                input.typed_input=true;
+                expect(fatal(editor.execute_command(input)));
+            }
+            expect(fatal(editor.execute_command({.kind=CommandKind::InsertNewline})));
+            source.insert(offset,U"\\[\n\n\\]");
+            expect(fatal(editor.markdown_utf8()==cps_to_utf8(source)));
+            const auto before=editor.selection();
+            if (source_mode) expect(fatal(editor.enter_source_mode()));
+
+            reset_core_operation_counters();
+            const auto command=source_mode ? Command::InsertText(U"x^2+1")
+                : Command{.kind=CommandKind::ReplaceMarkdownAtCaret,.text=U"x^2+1"};
+            expect(fatal(editor.execute_command(command)));
+            patch_expect_local_counters();
+            expect(read_core_operation_counters().block_fragment_parses<=2_u);
+            auto expected=source;
+            expected.insert(offset+3,U"x^2+1");
+            expect(editor.markdown_utf8()==cps_to_utf8(expected));
+            expect(editor.undo());
+            expect(editor.markdown_utf8()==cps_to_utf8(source));
+            if (source_mode) expect(editor.source_editor()->selection()==SourceSelection::caret(offset+3));
+            else expect(editor.selection()==before);
+            expect(editor.redo());
+            expect(editor.markdown_utf8()==cps_to_utf8(expected));
+            patch_expect_valid(editor);
+        }
+    };
+
     "source_edits_on_the_last_blank_line_before_an_orphan_math_body"_test=[] {
         const std::u32string source = U"earlier\n\nintro\n\\[\na\n\\]\n\n\n\nb\n\\]\n\nend";
         const auto offset=source.find(U"\nb\n");

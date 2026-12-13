@@ -118,21 +118,28 @@ inline ContainerSource transform_source_anchors(
 
 inline std::vector<DocumentOperation> apply_source_edit_to_ancestors(
     EditorDocument& document,
-    const TextEdit& edit) {
+    const TextEdit& edit,
+    std::optional<NodeId> clear_body_prefix = std::nullopt) {
     std::vector<DocumentOperation> updates;
     auto path = document_block_path(document, edit.container_id);
     if (!path) return updates;
     auto* node = &document.root;
     for (std::size_t depth = 0; depth < path->size(); ++depth) {
+        const bool clear_prefix = clear_body_prefix == node->id;
         if (node->has_container_source()
-            && source_anchors_change(node->container_source(), edit)) {
-            const auto transformed = transform_source_anchors(
+            && (clear_prefix || source_anchors_change(node->container_source(), edit))) {
+            auto transformed = transform_source_anchors(
                 node->container_source(), *node, edit);
+            if (clear_prefix) {
+                std::erase_if(transformed.lines, [&](const ContainerLinePrefix& line) {
+                    return line.anchor.owner_id == edit.container_id && line.anchor.part == ContainerAnchorPart::Source;
+                });
+            }
             if (!(transformed == node->container_source())) {
                 DocumentTreeEdit update;
                 update.kind = DocumentTreeEditKind::UpdatePayload;
                 update.before = document_transaction_detail::payload_shell(*node);
-                node->ensure_container_source() = transformed;
+                node->ensure_container_source() = std::move(transformed);
                 update.after = document_transaction_detail::payload_shell(*node);
                 updates.push_back(std::move(update));
             }

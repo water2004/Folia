@@ -37,6 +37,7 @@ namespace winrt::Folia::implementation {
             return Key(window, key) || Keyboard(window).Key(key);
         }
         static void Render(Microsoft::UI::Xaml::Window const& window) { Impl(window)->RenderEditorSurface(); }
+        static void ToggleSourceMode(Microsoft::UI::Xaml::Window const& window) { Impl(window)->ToggleSourceMode(); }
         static bool Execute(Microsoft::UI::Xaml::Window const& window, folia::Command command) {
             return Impl(window)->ExecuteEditorCommand(command);
         }
@@ -102,6 +103,24 @@ namespace {
     };
 
     suite completion_interaction = [] {
+        "Tab fills a new formula between existing formulas and source typing still works"_test = [] {
+            CompletionWindow f(U"\\frac{1}{2}");
+            const std::string prefix = "\\[\na\n\\]\n\n";
+            const std::string suffix = "\n\n\n\n\\[\nb\n\\]\n";
+            f.Session().SetText(winrt::to_hstring(prefix + suffix));
+            f.Session().JumpToSourceLocation({EditorSourceLocation::Kind::Line, 5});
+            Access::Type(f.window, U"\\[");
+            expect(fatal(Access::DispatchKey(f.window, {.key = EditorKey::Enter})));
+            expect(f.Session().TextUtf8() == prefix + "\\[\n\n\\]" + suffix);
+            f.Ready();
+            expect(fatal(Access::DispatchKey(f.window, {.key = EditorKey::Tab})));
+            expect(f.Session().TextUtf8() == prefix + "\\[\n\\frac{1}{2}\n\\]" + suffix);
+            Access::ToggleSourceMode(f.window);
+            expect(fatal(f.Session().IsSourceMode()));
+            expect(Access::Keyboard(f.window).Character(u'x'));
+            expect(f.Session().TextUtf8() == prefix + "\\[\n\\frac{1}{2}x\n\\]" + suffix);
+        };
+
         "blank line before an orphan math body accepts typing paste and Tab after Enter"_test = [] {
             for (bool sourceMode : {false, true}) {
                 CompletionWindow f(U"\\[");
