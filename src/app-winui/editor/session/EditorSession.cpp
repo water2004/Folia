@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "editor/session/EditorSession.h"
+#include "localization/Localization.h"
 
 import folia.core.editor;
 import folia.markdown.document_text;
@@ -81,6 +82,7 @@ namespace winrt::Folia
     void EditorSession::RebuildCore(LoadProgress progress)
     {
         ClearSearch();
+        core_->editSnapshot = {};
         core_->renderedSearchFragments.clear();
         core_->renderedSearchRevision = (std::numeric_limits<std::uint64_t>::max)();
         core_->baseDirectory = file_ ? std::filesystem::path(file_.Path().c_str()).parent_path().wstring() : std::wstring{};
@@ -389,7 +391,8 @@ namespace winrt::Folia
 
     winrt::hstring EditorSession::DisplayName() const
     {
-        return file_ ? file_.Name() : L"Untitled.md";
+        if (file_) return file_.Name();
+        return draftName_.empty() ? Localize(L"UntitledMarkdown") : draftName_;
     }
 
     winrt::hstring EditorSession::Path() const

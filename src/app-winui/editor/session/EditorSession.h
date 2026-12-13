@@ -58,6 +58,7 @@ namespace winrt::Folia
             };
 
             folia::Editor editor;
+            folia::MarkdownEditSnapshot editSnapshot;
             folia::RenderModel renderModel;
             folia::ThemeProfile theme = folia::default_theme_profile();
             std::wstring baseDirectory;
@@ -101,6 +102,21 @@ namespace winrt::Folia
         bool ExitSourceMode();
         bool ToggleSourceMode();
         bool ExecuteCommand(folia::Command const& command);
+        // A snapshot includes unsaved edits. Apply disjoint replacements in
+        // ascending UTF-32 source order as a single undoable transaction.
+        std::string DocumentSnapshotUtf8() const;
+        bool ApplyDocumentEdits(std::span<const folia::SourceReplacement> edits);
+        // One explicit request, bound to ContentState(). The half-open byte
+        // range belongs to this UTF-8 snapshot, never to the live selection.
+        struct AgentTarget
+        {
+            std::uint64_t revision{};
+            std::size_t firstByte{}, lastByte{};
+            std::string source;
+        };
+        std::optional<AgentTarget> CaptureAgentTarget() const;
+        std::optional<folia::TextSelection> RenderedAgentTarget(std::size_t firstByte, std::size_t lastByte) const;
+        bool RevealAgentTarget(std::size_t firstByte, std::size_t lastByte);
         void SetSelection(folia::TextPosition anchor, folia::TextPosition active);
         void SetSelection(folia::TextSelection selection);
         bool HasSelection() const;
@@ -133,6 +149,7 @@ namespace winrt::Folia
         void JumpToSourceLocation(EditorSourceLocation);
         std::optional<folia::TextPosition> RenderedPositionAt(EditorSourceLocation) const;
         void RestoreReloadViewState(EditorReloadViewState const& state);
+        void SetDraftName(winrt::hstring name) { draftName_ = std::move(name); }
         winrt::hstring DisplayName() const;
         winrt::hstring Path() const;
         uint64_t Revision() const;
@@ -186,6 +203,7 @@ namespace winrt::Folia
         void MaterializeRenderBlocks(std::size_t begin, std::size_t end);
         void ReleaseRenderBlocksOutside(std::size_t begin, std::size_t end);
         void RefreshCharacterCount();
+        void RefreshAfterEdit();
         bool TryMathBracketEdit(folia::Command const& command);
         void RecordCompletionEdits(folia::EditorDocumentChange const& change);
         std::optional<std::u32string_view> TextInputSourceView(folia::NodeId containerId) const;
@@ -194,6 +212,7 @@ namespace winrt::Folia
         std::span<const folia::RenderedSearchFragment> RenderedSearchFragments();
 
         winrt::Windows::Storage::StorageFile file_{ nullptr };
+        winrt::hstring draftName_;
         winrt::hstring text_;
         folia::encoding::DocumentEncoding encoding_;
         std::vector<folia::encoding::DocumentEncodingCandidate> encodingCandidates_;

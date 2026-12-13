@@ -160,6 +160,21 @@ namespace winrt::Folia
         }
     }
 
+    std::string EditorSession::DocumentSnapshotUtf8() const
+    {
+        return core_->editor.markdown_snapshot_utf8(core_->editSnapshot);
+    }
+
+    bool EditorSession::ApplyDocumentEdits(std::span<const folia::SourceReplacement> edits)
+    {
+        if (!core_->editor.apply_document_edits(edits, core_->editSnapshot)) return false;
+        core_->editSnapshot = {};
+        ClearSearch();
+        core_->renderedSearchRevision = (std::numeric_limits<std::uint64_t>::max)();
+        RefreshAfterEdit();
+        return true;
+    }
+
     bool EditorSession::ExecuteCommand(folia::Command const& command)
     {
         if (core_->editor.source_editor())
@@ -167,10 +182,7 @@ namespace winrt::Folia
             auto previousRevision = core_->editor.source_editor()->revision();
             if (!core_->editor.execute_command(command)) return false;
             if (core_->editor.source_editor()->revision() == previousRevision) return true;
-            ++revision_;
-            if (auto change = core_->editor.take_last_document_change()) RecordCompletionEdits(*change);
-            core_->characterCount = core_->editor.source_editor()->source().size();
-            RebuildRenderModel();
+            RefreshAfterEdit();
             return true;
         }
 
@@ -192,33 +204,35 @@ namespace winrt::Folia
             return false;
         }
 
-        if (core_->editor.revision() != previousDocumentRevision)
-        {
-            ++revision_;
-            auto change = core_->editor.take_last_document_change();
-            if (change) RecordCompletionEdits(*change);
-            if (!change || change->structural)
-            {
-                RefreshCharacterCount();
-            }
-            else
-            {
-                std::ptrdiff_t delta = 0;
-                for (auto const& operation : change->text_operations)
-                {
-                    auto const& edit = change->forward ? operation.forward : operation.inverse;
-                    delta += static_cast<std::ptrdiff_t>(edit.replacement.size());
-                    delta -= static_cast<std::ptrdiff_t>(edit.range.length());
-                }
-                if (delta < 0 && core_->characterCount < static_cast<std::size_t>(-delta))
-                    RefreshCharacterCount();
-                else
-                    core_->characterCount = static_cast<std::size_t>(
-                        static_cast<std::ptrdiff_t>(core_->characterCount) + delta);
-            }
-            RebuildRenderModel(change ? &*change : nullptr);
-        }
+        if (core_->editor.revision() != previousDocumentRevision) RefreshAfterEdit();
         return true;
+    }
+
+    void EditorSession::RefreshAfterEdit()
+    {
+        ++revision_;
+        auto change = core_->editor.take_last_document_change();
+        if (change) RecordCompletionEdits(*change);
+        if (IsSourceMode() || !change || change->structural)
+        {
+            RefreshCharacterCount();
+        }
+        else
+        {
+            std::ptrdiff_t delta = 0;
+            for (auto const& operation : change->text_operations)
+            {
+                auto const& edit = change->forward ? operation.forward : operation.inverse;
+                delta += static_cast<std::ptrdiff_t>(edit.replacement.size());
+                delta -= static_cast<std::ptrdiff_t>(edit.range.length());
+            }
+            if (delta < 0 && core_->characterCount < static_cast<std::size_t>(-delta))
+                RefreshCharacterCount();
+            else
+                core_->characterCount = static_cast<std::size_t>(
+                    static_cast<std::ptrdiff_t>(core_->characterCount) + delta);
+        }
+        RebuildRenderModel(change ? &*change : nullptr);
     }
 
     bool EditorSession::TryMathBracketEdit(folia::Command const& command) {

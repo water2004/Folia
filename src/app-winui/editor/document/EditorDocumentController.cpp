@@ -19,13 +19,19 @@ namespace winrt::Folia
         Detach();
     }
 
-    void EditorDocumentController::Attach(EditorSession& session, Presentation presentation)
+    void EditorDocumentController::Attach(EditorSession& session, Presentation presentation, std::optional<InitialContent> initial)
     {
         Detach();
         state_->session = &session;
         state_->presenting = true;
         BindPresentation(std::move(presentation));
         state_->dispatcher = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+        if (initial)
+        {
+            state_->reloadState.Reset(initial->version, initial->fingerprint);
+            state_->savedContentState = initial->contentState;
+            return;
+        }
         const auto source = session.TextUtf8();
         state_->reloadState.Reset({}, folia::platform::reload::fingerprint_document_content(
             session.HasFile() ? std::string_view(source) : std::string_view{}));
@@ -224,6 +230,22 @@ namespace winrt::Folia
     bool EditorDocumentController::IsLoading() const noexcept
     {
         return state_->documentLoading.load();
+    }
+
+    EditorDocumentController::ExternalEditStatus EditorDocumentController::CheckExternalEdit(
+        folia::platform::reload::WatchedFileVersion const& disk)
+    {
+        if (!state_->session || IsLoading() || state_->saving || state_->confirmingClose
+            || state_->fileRelocating || state_->pasting) return ExternalEditStatus::Busy;
+        if (state_->reloadState.PendingVersion()) return ExternalEditStatus::FileChanged;
+        if (state_->session->HasFile() && !state_->reloadState.IsKnown(disk))
+        {
+            // Background tabs have no watcher. On activation ResumePresentation
+            // runs the same check and offers the normal reload / keep choice.
+            if (state_->presenting) EvaluateReload(state_, state_->generation.load(), false);
+            return ExternalEditStatus::FileChanged;
+        }
+        return ExternalEditStatus::Ready;
     }
 
     winrt::Windows::Foundation::IAsyncOperation<bool> EditorDocumentController::OpenFileAsync(

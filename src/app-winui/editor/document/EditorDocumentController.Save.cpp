@@ -93,7 +93,7 @@ namespace winrt::Folia {
                     if (!state->windowHandle) co_return false;
                     auto picker = winrt::Windows::Storage::Pickers::FileSavePicker();
                     picker.DefaultFileExtension(L".md");
-                    picker.SuggestedFileName(Localize(L"UntitledMarkdown"));
+                    picker.SuggestedFileName(state->session->DisplayName());
                     picker.FileTypeChoices().Insert(Localize(L"MarkdownFileType"), winrt::single_threaded_vector<winrt::hstring>({L".md"}));
                     picker.FileTypeChoices().Insert(Localize(L"TextFileType"), winrt::single_threaded_vector<winrt::hstring>({L".txt"}));
                     winrt::check_hresult(picker.as<IInitializeWithWindow>()->Initialize(state->windowHandle()));

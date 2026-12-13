@@ -145,6 +145,13 @@ namespace winrt::Folia
             veil_.Background(PaperColor(theme.colors.bg));
             status_.Foreground(PaperColor(theme.colors.muted_fg));
         }
+        // Discard the previous document's targets now. A new selection can
+        // arrive while layout is pending and must survive snapshot capture.
+        if (desired_.source != sourceRevision)
+        {
+            selection_ = {};
+            jump_.reset();
+        }
         desired_ = {sourceRevision, themeRevision, std::wstring(directory), text, media};
         Schedule(true);
     }
@@ -251,7 +258,6 @@ namespace winrt::Folia
             {
                 snapshot_ = callbacks_.capture();
                 snapshotConfig_ = desired_;
-                selection_ = {};
             }
             if (!snapshot_ || !context.ready) throw std::runtime_error("Cannot prepare the reading layout");
             phase_ = Phase::Preparing;
@@ -451,6 +457,12 @@ namespace winrt::Folia
         renderer_->ScrollToPosition(position, alignment);
         Render();
         if (renderer_->ScrollToPosition(position, alignment)) Render();
+    }
+
+    void ReadingView::RevealSelection(folia::TextSelection const& selection)
+    {
+        selection_ = selection;
+        ScrollTo(selection.anchor, EditorScrollAlignment::Start);
     }
 
     void ReadingView::SetSearchHighlights(std::span<const detail::EditorSearchHighlight> highlights)

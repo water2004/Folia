@@ -41,13 +41,22 @@ namespace winrt::Folia
             SetExternalChange setExternalChange;
             SetStatus showError{};
         };
-        void Attach(EditorSession& session, Presentation presentation);
+        // A session can be prepared off the UI thread with unsaved edits.
+        // Its save/reload baseline is the document before those edits.
+        struct InitialContent {
+            folia::platform::reload::WatchedFileVersion version;
+            folia::platform::reload::DocumentContentFingerprint fingerprint;
+            std::uint64_t contentState;
+        };
+        void Attach(EditorSession& session, Presentation presentation, std::optional<InitialContent> initial = {});
         void RebindPresentation(Presentation presentation);
         void Detach();
         void SuspendPresentation();
         void ResumePresentation(EditorSurfaceRenderer& renderer, EditorTextInputController& textInput);
         bool IsModified() const noexcept;
         bool IsLoading() const noexcept;
+        enum class ExternalEditStatus { Ready, Busy, FileChanged };
+        ExternalEditStatus CheckExternalEdit(folia::platform::reload::WatchedFileVersion const& disk);
         std::optional<std::uint64_t> BeginFileRelocation();
         void FinishFileRelocation(std::uint64_t token, winrt::Windows::Storage::StorageFile const& file = nullptr);
         winrt::Windows::Foundation::IAsyncOperation<bool> OpenFileAsync(

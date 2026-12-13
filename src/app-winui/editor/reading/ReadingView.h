@@ -39,6 +39,7 @@ namespace winrt::Folia
         void QueueViewportUpdate();
         WorkspaceViewport Viewport() const;
         void ScrollTo(folia::TextPosition position, EditorScrollAlignment alignment);
+        void RevealSelection(folia::TextSelection const& selection);
         void SetSearchHighlights(std::span<const detail::EditorSearchHighlight> highlights);
         void Focus();
 
