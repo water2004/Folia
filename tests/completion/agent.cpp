@@ -46,6 +46,353 @@ namespace {
             expect(steps == 2_i);
         };
 
+        "document edits survive a context retry and later conversations use only the receipt"_test = [] {
+            History history{{{MessageRole::User, "Earlier"}, {MessageRole::Assistant, "Noted"}, {MessageRole::User, "Fix notes"}}};
+            Options options{"fixture"};
+            options.cacheSession = "working";
+            unsigned requests = 0, edits = 0, reports = 0;
+            Tool edit{{"edit_workspace_file", "Edit", Json::object()}, [&](Json const&, auto) {
+                ++edits;
+                return Json{{"status", "applied"}, {"saved", false}, {"added_lines", 2}, {"removed_lines", 1},
+                    {"link", "folia-doc:now"}, {"preview", "@@ -1 +1,2 @@\n-private excerpt"}};
+            }};
+            auto request = [&](ModelRequest const& wire, std::stop_token, Progress const&) {
+                if (wire.cacheSession.empty()) return Answer("Older question");
+                expect(PlainText(wire.messages.front()).contains("unsaved in Folia"));
+                if (++requests == 1) {
+                    ModelResult reply;
+                    reply.finish = FinishReason::ToolCalls;
+                    reply.message.toolCalls = {{"edit-1", "edit_workspace_file", R"({"path":"notes.md"})"}};
+                    return reply;
+                }
+                if (requests == 2) throw ContextWindowExceeded("context_length_exceeded");
+                auto const& receipt = wire.messages.back();
+                auto fields = Json::parse(PlainText(receipt));
+                expect(receipt.toolCallId == "edit-1");
+                expect(fields["status"] == "applied" && fields["saved"] == false);
+                expect(fields["link"] == "folia-doc:now" && !fields.contains("preview"));
+                return Answer("Updated");
+            };
+            auto progress = [&](ProgressKind kind, std::string_view value) {
+                if (kind != ProgressKind::ToolResult) return;
+                auto event = Json::parse(value);
+                auto receipt = DecodeEditReceipt(event.at("edit"));
+                expect(receipt.link == "folia-doc:now" && !receipt.rejected && !receipt.proposed);
+                expect(receipt.addedLines == 2_u && receipt.removedLines == 1_u);
+                expect(event.at("detail").get<std::string>().contains("private excerpt"));
+                ++reports;
+            };
+            auto answer = Run(history, options, std::span(&edit, 1), request, progress, {});
+            expect(edits == 1_u && reports == 1_u && requests == 3_u);
+            expect(answer.activities.size() == 1_u && answer.activities.front().edit.has_value());
+            history.entries.push_back(std::move(answer));
+            history.entries.push_back({MessageRole::User, "Which document?"});
+            auto followUp = [](ModelRequest const& wire, auto, auto const&) {
+                expect(PlainText(wire.messages.front()).contains("read-only"));
+                auto previous = PlainText(wire.messages[wire.messages.size() - 2]);
+                expect(previous.contains("notes.md") && previous.contains("applied") && previous.contains("added_lines"));
+                expect(!previous.contains("private excerpt") && !previous.contains("folia-doc:now"));
+                return Answer("notes.md");
+            };
+            expect(Run(history, options, {}, followUp, {}, {}).markdown == "notes.md");
+            auto summarize = [](ModelRequest const& wire, auto, auto const&) {
+                auto excerpt = PlainText(wire.messages.back());
+                expect(excerpt.contains("notes.md") && excerpt.contains("applied"));
+                expect(!excerpt.contains("private excerpt") && !excerpt.contains("folia-doc:now"));
+                return Answer("Edited notes.md");
+            };
+            expect(Compact(history, options, summarize, {}));
+        };
+
+        "staged changes keep their proposal status across tool progress, replay and compaction"_test = [] {
+            History history{{{MessageRole::User, "Suggest an update"}}};
+            unsigned created = 0, edits = 0, proposals = 0;
+            Tool create{{"create_document", "New draft", Json::object()}, [&](Json const&, auto) {
+                ++created;
+                return Json{{"status", "proposed"}, {"id", 1}, {"title", "Plan.md"}, {"added_lines", 1},
+                    {"preview", "private draft"}};
+            }};
+            Tool edit{{"edit_open_tab", "Edit", Json::object()}, [&](Json const&, auto) {
+                ++edits;
+                return Json{{"status", "proposed"}, {"id", 1}, {"added_lines", 1}, {"removed_lines", 1},
+                    {"preview", "private change"}};
+            }, [](Json const&) { return std::string("Plan.md"); }};
+            const std::array tools{create, edit};
+            auto request = [](ModelRequest const& wire, auto, auto const&) {
+                if (wire.messages.back().role == MessageRole::User) {
+                    expect(PlainText(wire.messages.front()).contains("stages changes for review"));
+                    ModelResult step;
+                    step.finish = FinishReason::ToolCalls;
+                    step.message.toolCalls = {{"draft", "create_document", R"({"title":"Plan"})"},
+                        {"duplicate", "create_document", R"({"title":"Plan.md"})"}};
+                    return step;
+                }
+                auto result = Json::parse(PlainText(wire.messages[wire.messages.size() - 2]));
+                expect(result.at("status") == "proposed" && result.at("id") == 1);
+                expect(!result.contains("preview") && !result.contains("link"));
+                auto duplicate = PlainText(wire.messages.back());
+                expect(duplicate.contains("already proposed") && !duplicate.contains("already applied"));
+                if (wire.messages.back().toolCallId == "duplicate") {
+                    ModelResult step;
+                    step.finish = FinishReason::ToolCalls;
+                    constexpr auto change = R"({"id":1,"edits":[{"old_text":"A","new_text":"B"}]})";
+                    step.message.toolCalls = {{"edit", "edit_open_tab", change}, {"again", "edit_open_tab", change}};
+                    return step;
+                }
+                return Answer("Please review the suggestions.");
+            };
+            auto progress = [&](ProgressKind kind, std::string_view value) {
+                if (kind != ProgressKind::ToolResult) return;
+                auto event = Json::parse(value);
+                if (event.at("failed") == true) {
+                    expect(!event.contains("edit"));
+                    return;
+                }
+                auto receipt = DecodeEditReceipt(event.at("edit"));
+                expect(receipt.proposed && !receipt.rejected && receipt.link.empty() && receipt.addedLines == 1_u);
+                expect(event.at("detail").get<std::string>().contains("private"));
+                ++proposals;
+            };
+            auto reply = Run(history, Options{"fixture"}, tools, request, progress, {});
+            expect(created == 1_u && edits == 1_u && proposals == 2_u);
+            for (auto index : {0, 2}) {
+                auto const& receipt = reply.activities.at(index).edit;
+                expect(receipt && receipt->proposed);
+            }
+            history.entries.push_back(std::move(reply));
+            history.entries.push_back({MessageRole::User, "What is in the file now?"});
+            auto check = [](std::string const& text) {
+                expect(text.contains("Plan.md") && text.contains(R"("status":"proposed")"));
+                expect(!text.contains(R"("status":"applied")") && !text.contains("private"));
+            };
+            auto followUp = [&](ModelRequest const& wire, auto, auto const&) {
+                expect(PlainText(wire.messages.front()).contains("read the current document again"));
+                check(PlainText(wire.messages.at(2)));
+                return Answer("Checking.");
+            };
+            Run(history, Options{"fixture"}, tools, followUp, {}, {});
+            auto compact = [&](ModelRequest const& wire, auto, auto const&) {
+                expect(PlainText(wire.messages.front()).contains("proposed, applied and rejected"));
+                check(PlainText(wire.messages.back()));
+                return Answer("Suggested an update to Plan.md");
+            };
+            expect(Compact(history, Options{"fixture"}, compact, {}));
+        };
+
+        "withdrawing a proposal retires only that draft's duplicate guard"_test = [] {
+            History history{{{MessageRole::User, "Prepare two drafts"}}};
+            unsigned created = 0;
+            Tool create{{"create_document", "New draft", Json::object()}, [&](Json const& args, auto) {
+                return Json{{"status", "proposed"}, {"id", ++created}, {"title", args.value("title", "") + ".md"}};
+            }};
+            Tool edit{{"edit_open_tab", "Edit", Json::object()}, [](Json const& args, auto) {
+                return Json{{"status", "proposed"}, {"id", args.at("id")}, {"withdrawn", true}};
+            }};
+            const std::array tools{create, edit};
+            auto request = [](ModelRequest const& wire, auto, auto const&) {
+                if (wire.messages.back().role == MessageRole::Tool) {
+                    expect(Json::parse(PlainText(wire.messages.at(5))).at("withdrawn") == true);
+                    expect(Json::parse(PlainText(wire.messages.at(6))).at("id") == 3);
+                    expect(PlainText(wire.messages.back()).contains("already proposed"));
+                    return Answer("Review the new drafts.");
+                }
+                ModelResult step;
+                step.finish = FinishReason::ToolCalls;
+                step.message.toolCalls = {{"first", "create_document", R"({"title":"Plan"})"},
+                    {"second", "create_document", R"({"title":"Notes"})"},
+                    {"clear", "edit_open_tab", R"({"id":1})"},
+                    {"replace", "create_document", R"({"title":"Plan.md"})"},
+                    {"duplicate", "create_document", R"({"title":"Notes.md"})"}};
+                return step;
+            };
+            Run(history, Options{"fixture"}, tools, request, {}, {});
+            expect(created == 3_u);
+        };
+
+        "retry after stopping retains completed and rejected decisions without replaying tool calls"_test = [] {
+            History history{{{MessageRole::User, "Draft a plan"}}};
+            Entry partial{MessageRole::Assistant};
+            std::stop_source cancel;
+            unsigned actions = 0;
+            Tool create{{"create_document", "New draft", Json::object()}, [&](Json const&, auto) {
+                ++actions;
+                cancel.request_stop();
+                return Json{{"status", "applied"}, {"link", "folia-doc:expired"}, {"preview", "sensitive excerpt"}};
+            }};
+            auto request = [](ModelRequest const&, auto, auto const&) {
+                ModelResult reply;
+                reply.finish = FinishReason::ToolCalls;
+                reply.message.toolCalls = {{"one", "create_document", R"({"title":"Plan.md"})"},
+                    {"two", "create_document", R"({"title":"Next.md"})"}};
+                return reply;
+            };
+            expect(throws([&] {
+                Run(history, Options{"fixture"}, std::span(&create, 1), request, {}, cancel.get_token(), &partial);
+            }));
+            expect(actions == 1_u && partial.activities.size() == 1_u);
+            expect(!partial.steps.empty() && partial.steps.back().tools == 1_u);
+            expect(partial.markdown.empty() && partial.activities.front().edit.has_value());
+            partial.interrupted = true;
+            history.entries.push_back(std::move(partial));
+            Entry failed{MessageRole::Assistant, "Incomplete narrative"};
+            failed.error = "Offline";
+            failed.activities.push_back({"edit_open_tab", "Notes.md", true, {}, false, EditReceipt{true}});
+            history.entries.push_back(std::move(failed));
+            history.entries.push_back({MessageRole::User, "Continue"});
+            auto next = [](ModelRequest const& wire, auto, auto const&) {
+                expect(PlainText(wire.messages.at(2)).contains("Plan.md"));
+                return Answer("Continuing");
+            };
+            Run(history, Options{"fixture"}, {}, next, {}, {});
+            history.entries.pop_back();
+            expect(PrepareRetry(history) == 2_u);
+            expect(history.entries.size() == 1_u && history.entries.front().markdown == "Draft a plan");
+            unsigned reads = 0;
+            Tool read{{"list_open_tabs", "List", Json::object()}, [&](Json const&, auto) {
+                ++reads;
+                return Json{{"tabs", Json::array()}};
+            }};
+            auto retry = [](ModelRequest const& wire, auto, auto const&) {
+                expect(PlainText(wire.messages.front()).contains("retry is read-only"));
+                expect(!PlainText(wire.messages.front()).contains("send unique exact"));
+                expect(wire.tools.size() == 1_u && wire.tools.front().name == "list_open_tabs");
+                if (wire.messages.back().role == MessageRole::Tool) {
+                    expect(PlainText(wire.messages.at(3)).contains("new user message"));
+                    expect(PlainText(wire.messages.back()).contains("tabs"));
+                    return Answer("Already created");
+                }
+                auto question = PlainText(wire.messages.back());
+                expect(question.contains("Plan.md") && question.contains("applied") && question.contains("Draft a plan"));
+                expect(question.contains("Notes.md") && question.contains("rejected"));
+                expect(!question.contains("sensitive excerpt") && !question.contains("folia-doc:expired"));
+                expect(!question.contains("Incomplete narrative") && !question.contains("Next.md"));
+                expect(wire.messages.size() == 2_u);
+                ModelResult reply;
+                reply.finish = FinishReason::ToolCalls;
+                reply.message.toolCalls = {{"replay", "create_document", R"({"title":"Plan.md"})"},
+                    {"verify", "list_open_tabs", "{}"}};
+                return reply;
+            };
+            const std::array tools{create, read};
+            auto resumed = Run(history, Options{"fixture"}, tools, retry, {}, {});
+            expect(actions == 1_u && reads == 1_u);
+            expect(resumed.activities.front().failed && !resumed.activities.front().edit);
+        };
+
+        "manual retry is read only after a document receipt but not a failed tool or new question"_test = [] {
+            for (std::string_view status : {"proposed", "applied", "rejected", "failed"}) {
+                bool rejected = status == "rejected";
+                bool proposed = status == "proposed";
+                History history{{{MessageRole::User, "Revise"}}};
+                Entry interrupted{MessageRole::Assistant};
+                interrupted.error = "Offline";
+                ToolActivity activity{"edit_open_tab", "notes.md", rejected || status == "failed"};
+                if (status != "failed") activity.edit = EditReceipt{.rejected = rejected, .proposed = proposed};
+                interrupted.activities.push_back(activity);
+                history.entries.push_back(std::move(interrupted));
+                expect(PrepareRetry(history) == 1_u);
+                unsigned edits = 0;
+                Tool edit{{"edit_open_tab", "Edit", Json::object()}, [&](Json const&, auto) {
+                    ++edits;
+                    return Json{{"status", "applied"}};
+                }};
+                bool locked = status != "failed";
+                auto request = [&](ModelRequest const& wire, auto, auto const&) {
+                    expect(wire.tools.empty() == locked);
+                    expect(PlainText(wire.messages.front()).contains("retry is read-only") == locked);
+                    if (wire.messages.back().role == MessageRole::Tool)
+                        return Answer("Done");
+                    if (locked && proposed) {
+                        auto question = PlainText(wire.messages.back());
+                        expect(question.contains(R"("status":"proposed")") && !question.contains(R"("status":"applied")"));
+                    }
+                    ModelResult reply;
+                    reply.finish = FinishReason::ToolCalls;
+                    reply.message.toolCalls = {{"replay", "edit_open_tab", R"({"id":1})"}};
+                    return reply;
+                };
+                auto reply = Run(history, Options{"fixture"}, std::span(&edit, 1), request, {}, {});
+                expect(edits == (locked ? 0u : 1u));
+                history.entries.push_back(std::move(reply));
+                history.entries.push_back({MessageRole::User, "Now revise again"});
+                edits = 0;
+                locked = false;
+                Run(history, Options{"fixture"}, std::span(&edit, 1), request, {}, {});
+                expect(edits == 1_u);
+            }
+        };
+
+        "changing the content or casing of a draft does not create another tab with its name"_test = [] {
+            History history{{{MessageRole::User, "Draft two notes"}}};
+            unsigned created = 0;
+            Tool create{{"create_document", "New draft", Json::object()}, [&](Json const& args, auto) {
+                ++created;
+                return Json{{"status", "applied"}, {"title", args.value("title", "") + ".md"}};
+            }};
+            auto request = [](ModelRequest const& wire, auto, auto const&) {
+                if (wire.messages.back().role == MessageRole::Tool) return Answer("Done");
+                ModelResult result;
+                result.finish = FinishReason::ToolCalls;
+                result.message.toolCalls = {
+                    {"one", "create_document", R"({"title":"Plan","content":"First"})"},
+                    {"two", "create_document", R"({"title":"PLAN.md","content":"Updated"})"},
+                    {"three", "create_document", R"({"title":"Plan","content":"Again"})"},
+                    {"four", "create_document", R"({"title":"Other","content":"Next"})"}
+                };
+                return result;
+            };
+            auto reply = Run(history, Options{"fixture"}, std::span(&create, 1), request, {}, {});
+            expect(created == 2_u);
+            expect(reply.activities[1].failed && reply.activities[2].failed);
+            expect(reply.activities[0].edit.has_value() && reply.activities[3].edit.has_value());
+        };
+
+        "document tools guard against duplicate decisions and allow a new version of the same target"_test = [] {
+            History history{{{MessageRole::User, "Revise"}}};
+            unsigned applied = 0, rejected = 0;
+            Tool edit{{"edit_open_tab", "Edit a tab", Json::object()}, [&](Json const& args, auto) {
+                if (args.at("id") == 2) {
+                    ++rejected;
+                    return Json{{"status", "rejected"}, {"error", "User rejected this change."}};
+                }
+                ++applied;
+                return Json{{"status", "applied"}};
+            }};
+            unsigned steps = 0;
+            auto request = [&](ModelRequest const& wire, auto, auto const&) {
+                if (++steps == 2) {
+                    expect(wire.tools.empty());
+                    expect(PlainText(wire.messages.at(4)).contains("already applied"));
+                    expect(PlainText(wire.messages.back()).contains("already rejected"));
+                    ModelResult followUp;
+                    followUp.finish = FinishReason::ToolCalls;
+                    followUp.message.toolCalls = {{"changed", "edit_open_tab", R"({"id":1,"edits":[]})"}};
+                    return followUp;
+                }
+                if (steps == 3) {
+                    expect(wire.tools.empty());
+                    expect(PlainText(wire.messages.back()).contains("new user message"));
+                    return Answer("Finished");
+                }
+                ModelResult reply;
+                reply.finish = FinishReason::ToolCalls;
+                constexpr auto first = R"({"id":1,"edits":[{"old_text":"A","new_text":"B"}]})";
+                constexpr auto undo = R"({"id":1,"edits":[{"old_text":"B","new_text":"A"}]})";
+                constexpr auto other = R"({"id":2,"edits":[{"old_text":"A","new_text":"B"}]})";
+                reply.message.toolCalls = {{"one", "edit_open_tab", first}, {"duplicate", "edit_open_tab", first},
+                    {"two", "edit_open_tab", undo}, {"three", "edit_open_tab", first},
+                    {"declined", "edit_open_tab", other}, {"different", "edit_open_tab", undo},
+                    {"declined-again", "edit_open_tab", other}};
+                return reply;
+            };
+            auto reply = Run(history, Options{"fixture"}, std::span(&edit, 1), request, {}, {});
+            expect(applied == 3_u && rejected == 1_u);
+            expect(reply.activities.at(4).edit && reply.activities.at(4).edit->rejected);
+            expect(!reply.activities.at(5).edit && reply.activities.at(5).failed);
+            expect(!reply.activities.at(1).edit && reply.activities.at(1).failed);
+            expect(!reply.activities.back().edit && reply.activities.back().failed);
+        };
+
         "search distinguishes a literal backslash from an explicitly requested control character"_test = [] {
             const auto latex = Json::parse(R"({"query":"\\nu"})");
             const auto ambiguous = Json::parse(R"({"query":"\nu"})");
@@ -63,7 +410,7 @@ namespace {
             History history{{{MessageRole::User, "Find the notation"}}};
             Tool tool{{"read", "Read text", Json::object()}, [&](Json const&, std::stop_token) {
                 return Json{{"text", excerpt}, {"next_offset", 1024}, {"link", "folia-doc:reference"},
-                    {"matches", Json::array({{{"offset", 7}, {"snippet", snippet}}})}};
+                    {"matches", Json::array({{{"path", "work/notes.md"}, {"offset", 7}, {"snippet", snippet}}})}};
             }};
             auto request = [&](ModelRequest const& wire, std::stop_token, Progress const&) {
                 if (wire.messages.back().role == MessageRole::User) {
@@ -97,6 +444,7 @@ namespace {
             auto reply = Run(history, Options{"fixture"}, std::span(&tool, 1), request, {}, {});
             expect(reply.markdown == "Done");
             expect(reply.activities.front().detail.contains(excerpt) && reply.activities.front().detail.contains(snippet));
+            expect(reply.activities.front().detail.contains("work/notes.md  @7"));
         };
 
         "agent forwards a complete directory page with long names and its continuation offset"_test = [] {
@@ -243,12 +591,18 @@ namespace {
             expect(invocations == 1_u && requests == 3_u && summaries == 1_u);
         };
 
-        "trimming an earlier literal tool excerpt keeps its cursor and the complete latest result"_test = [] {
+        "trimming a tool excerpt keeps its cursor, document state and the complete latest result"_test = [] {
             History history{{{MessageRole::User, "Read two pages"}}};
             unsigned invocations = 0, requests = 0;
+            bool staged = false;
             Tool tool{{"read", "Read a range", Json::object()}, [&](Json const&, std::stop_token) {
-                if (++invocations == 1)
-                    return Json{{"text", "Old line\nu\n" + std::string(2048, 'x')}, {"next_offset", 2080}, {"link", "folia-doc:old"}};
+                if (++invocations == 1) {
+                    Json page{{"text", "Old line\nu\n" + std::string(2048, 'x')}, {"next_offset", 2080},
+                        {"next_cursor", "keep-this-cursor"}};
+                    if (staged) page["proposed"] = true;
+                    else page["link"] = "folia-doc:old";
+                    return page;
+                }
                 return Json{{"text", "New line\nu and \\nu"}};
             }};
             auto request = [&](ModelRequest const& wire, std::stop_token, Progress const&) {
@@ -263,13 +617,20 @@ namespace {
                 auto const& old = wire.messages[wire.messages.size() - 3];
                 expect(old.toolCallId == "page-1" && wire.messages.back().toolCallId == "page-2");
                 auto retained = Json::parse(PlainText(old));
-                expect(retained["next_offset"] == 2080 && retained["link"] == "folia-doc:old");
+                expect(retained["next_offset"] == 2080);
+                if (staged) expect(retained["proposed"] == true && !retained.contains("link"));
+                else expect(retained["link"] == "folia-doc:old");
+                expect(retained["next_cursor"] == "keep-this-cursor");
                 expect(retained.contains("omitted"));
                 expect(PlainText(wire.messages.back()).contains("New line\nu and \\nu"));
                 return Answer("Done");
             };
-            expect(Run(history, Options{"fixture"}, std::span(&tool, 1), request, {}, {}).markdown == "Done");
-            expect(invocations == 2_u && requests == 4_u);
+            for (auto proposed : {false, true}) {
+                staged = proposed;
+                invocations = requests = 0;
+                expect(Run(history, Options{"fixture"}, std::span(&tool, 1), request, {}, {}).markdown == "Done");
+                expect(invocations == 2_u && requests == 4_u);
+            }
         };
 
         "manual compaction keeps the transcript and checkpoints only complete turns"_test = [] {

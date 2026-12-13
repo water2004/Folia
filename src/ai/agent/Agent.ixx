@@ -8,12 +8,24 @@ export namespace folia::ai::agent {
         std::string url;
     };
 
+    struct EditReceipt {
+        bool rejected = false;
+        std::size_t addedLines = 0, removedLines = 0;
+        std::string link;
+        // The tool staged a suggestion. The historical receipt never implies
+        // the user accepted all or part of it in a later review.
+        bool proposed = false;
+    };
+    Json EncodeEditReceipt(EditReceipt const&);
+    EditReceipt DecodeEditReceipt(Json const&);
+
     struct ToolActivity {
         std::string name;
         std::string target;
         bool failed = false;
         std::string detail;
         bool pending = false;
+        std::optional<EditReceipt> edit;
     };
 
     struct StepEnd {
@@ -60,6 +72,10 @@ export namespace folia::ai::agent {
         std::function<std::string(Json const&)> target;
     };
 
+    inline bool IsDocumentEditTool(std::string_view name) {
+        return name == "edit_open_tab" || name == "edit_workspace_file" || name == "create_document";
+    }
+
     struct Options {
         std::string model;
         std::string effort;
@@ -87,6 +103,9 @@ export namespace folia::ai::agent {
 
     // The caller owns persistence and access decisions. Protocol replay and raw
     // tool results live only within a run, and are discarded at its boundary.
+    // Prepare the in-memory request for a manual retry. Returns the number of
+    // interrupted replies still present in the journal for checkpoint accounting.
+    std::size_t PrepareRetry(History&);
     void FitOutput(ModelRequest&, Options const&);
     bool Compact(History&, Options const&, Request const&, std::stop_token);
     Entry Run(History&, Options const&, std::span<Tool const>, Request const&, Progress const&, std::stop_token, Entry* partial = nullptr);

@@ -21,13 +21,15 @@ namespace winrt::Folia::chat {
             if (data.at("schemaVersion") != 1) throw std::invalid_argument("Unsupported conversation version");
             return {std::move(id), data.at("title").get<std::string>(), data.at("model").get<std::string>(),
                 data.at("effort").get<std::string>(), std::wstring(to_hstring(data.at("folder").get<std::string>())),
-                data.at("openTabs").get<bool>(), data.at("search").get<bool>(), data.at("readPages").get<bool>()};
+                data.at("openTabs").get<bool>(), data.at("search").get<bool>(), data.at("readPages").get<bool>(),
+                data.value("readOnly", false)};
         }
 
         void WriteConversation(std::filesystem::path const& path, Conversation const& conversation, bool autoTitle) {
             Write(path, {{"schemaVersion", 1}, {"title", conversation.title}, {"model", conversation.model},
                  {"effort", conversation.effort}, {"folder", to_string(hstring(conversation.folder.native()))},
-                 {"openTabs", conversation.openTabs}, {"search", conversation.search}, {"readPages", conversation.readPages}, {"autoTitle", autoTitle}});
+                 {"openTabs", conversation.openTabs}, {"search", conversation.search}, {"readPages", conversation.readPages},
+                 {"readOnly", conversation.readOnly}, {"autoTitle", autoTitle}});
         }
     }
 

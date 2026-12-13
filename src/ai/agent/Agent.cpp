@@ -6,6 +6,16 @@ import folia.ai.agent.tool_output;
 import folia.ai.providers;
 
 namespace folia::ai::agent {
+    Json EncodeEditReceipt(EditReceipt const& edit) {
+        return {{"rejected", edit.rejected}, {"proposed", edit.proposed}, {"addedLines", edit.addedLines},
+                {"removedLines", edit.removedLines}, {"link", edit.link}};
+    }
+
+    EditReceipt DecodeEditReceipt(Json const& value) {
+        return {value.value("rejected", false), value.value("addedLines", std::size_t{}),
+                value.value("removedLines", std::size_t{}), value.value("link", ""), value.value("proposed", false)};
+    }
+
     namespace {
         Message Text(MessageRole role, std::string text) {
             Message message;
@@ -25,6 +35,100 @@ namespace folia::ai::agent {
             } catch (std::exception const&) {
                 return {{"error", "Tool could not complete the requested operation"}};
             }
+        }
+
+        std::string ToolTarget(Tool const* tool, Json const& args) {
+            if (tool && tool->target) {
+                // An ill-typed argument must reach the tool's validation and
+                // correction path even if the display label cannot be resolved.
+                try { return tool->target(args); }
+                catch (std::exception const&) {}
+            }
+            if (auto path = args.find("path"); path != args.end() && path->is_string()) return path->get<std::string>();
+            if (auto id = args.find("id"); id != args.end() && id->is_number_unsigned()) return "#" + id->dump();
+            if (auto title = args.find("title"); title != args.end() && title->is_string()) return title->get<std::string>();
+            return {};
+        }
+
+        std::string DraftKey(std::string name) {
+            for (auto& ch : name)
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+            return name;
+        }
+
+        // A tool schema is guidance to the provider, not an authorization
+        // boundary. Check the current turn again for every call, including
+        // calls already in the same batch as a declined edit.
+        struct EditDecisions {
+            using Target = std::pair<std::string, std::string>;
+            struct Document {
+                std::size_t id;
+                bool proposed;
+            };
+            struct Change {
+                Json arguments;
+                Document document;
+            };
+            bool recovering = false;
+            bool rejected = false;
+            std::map<Target, Change> lastChange;
+            std::map<std::string, Document> drafts;
+
+            void Record(Target target, Json args, Json const& result, bool proposed) {
+                Document doc{result.value("id", std::size_t{}), proposed};
+                // Workspace paths and tab IDs can refer to the same document.
+                // Its latest change supersedes both spellings. Withdrawing an
+                // entire new draft also retires its ID and frees its name.
+                if (doc.id)
+                    std::erase_if(lastChange, [&](auto const& item) { return item.second.document.id == doc.id; });
+                if (proposed && result.value("withdrawn", false)) {
+                    if (doc.id) std::erase_if(drafts, [&](auto const& item) { return item.second.id == doc.id; });
+                } else if (target.first == "create_document") {
+                    drafts.emplace(DraftKey(target.second), doc);
+                    drafts.emplace(DraftKey(result.value("title", target.second)), doc);
+                } else lastChange.insert_or_assign(std::move(target), Change{std::move(args), doc});
+            }
+        };
+
+        Json InvokeEdit(Tool const& tool, Json args, std::stop_token stop,
+                        EditDecisions& decisions, ToolActivity& activity) {
+            if (decisions.recovering)
+                return {{"error", "This retry is read-only. Further edits require a new user message."}};
+            if (decisions.rejected)
+                return {{"error", "The user already rejected an edit. No more changes until a new user message."}};
+            // A different successful edit can make an earlier replacement
+            // meaningful again. A created draft keeps its name for the turn.
+            if (activity.name == "create_document") {
+                auto draft = decisions.drafts.find(DraftKey(activity.target));
+                if (draft != decisions.drafts.end())
+                    return {{"error", draft->second.proposed ?
+                        "This draft was already proposed. Use its returned ID to read and refine the proposal." :
+                        "This draft was already created. Read and edit its existing tab instead."}};
+            }
+            auto key = std::pair{activity.name, activity.target};
+            auto previous = decisions.lastChange.find(key);
+            if (previous != decisions.lastChange.end() && previous->second.arguments == args)
+                return {{"error", previous->second.document.proposed ?
+                    "This change was already proposed. Read the current version before continuing." :
+                    "This change was already applied. Read the current document before continuing."}};
+            auto result = InvokeTool(&tool, args, stop);
+            const auto status = result.value("status", "");
+            const bool rejected = status == "rejected";
+            const bool proposed = status == "proposed";
+            if (rejected || ((proposed || status == "applied") && !result.contains("error"))) {
+                if (rejected) decisions.rejected = true;
+                else decisions.Record(std::move(key), std::move(args), result, proposed);
+                activity.edit = EditReceipt{rejected, result.value("added_lines", std::size_t{}),
+                    result.value("removed_lines", std::size_t{}), result.value("link", ""), proposed};
+                if (rejected && !result.contains("error")) result["error"] = "The user rejected this change.";
+            }
+            // The local review excerpt belongs only to the transcript. Avoid
+            // sending another copy of the user's content to the model.
+            if (auto preview = result.find("preview"); preview != result.end()) {
+                if (preview->is_string()) activity.detail = std::move(preview->get_ref<std::string&>());
+                result.erase(preview);
+            }
+            return result;
         }
     }
 
@@ -46,7 +150,10 @@ namespace folia::ai::agent {
             wire.webSearch = options.webSearch.has_value();
             wire.pages = options.pages;
         }
-        for (auto const& tool : tools) wire.tools.push_back(tool.definition);
+        EditDecisions decisions{.recovering = RecoveringDocumentActions(history)};
+        for (auto const& tool : tools)
+            if (!decisions.recovering || !IsDocumentEditTool(tool.definition.name))
+                wire.tools.push_back(tool.definition);
         auto boundary = [&] { return StepEnd{reply.markdown.size(), reply.reasoning.size(), reply.activities.size()}; };
         auto notify = [&](ProgressKind kind, std::string_view value) {
             if (kind == ProgressKind::Compacting || kind == ProgressKind::Retrying) {
@@ -57,7 +164,7 @@ namespace folia::ai::agent {
             }
             if (progress) progress(kind, value);
         };
-        wire.messages = ProjectHistory(history, options);
+        wire.messages = ProjectHistory(history, options, wire.tools);
         auto historySize = wire.messages.size();
         ToolReceipts toolReceipts;
         for (;;) {
@@ -199,26 +306,36 @@ namespace folia::ai::agent {
                 CheckStop(stop);
                 auto args = Json::parse(call.arguments);
                 ToolActivity activity{call.name};
-                auto descriptor = std::ranges::find(tools, call.name, [](Tool const& t) -> auto const& { return t.definition.name; });
-                if (descriptor != tools.end() && descriptor->target) activity.target = descriptor->target(args);
-                else if (args.contains("path") && args["path"].is_string()) activity.target = args["path"].get<std::string>();
-                else if (args.contains("id") && args["id"].is_number_unsigned()) activity.target = "#" + args["id"].dump();
-                if (auto query = args.find("query"); query != args.end() && query->is_string())
+                auto it = std::ranges::find(tools, call.name, [](Tool const& t) -> auto const& { return t.definition.name; });
+                auto descriptor = it == tools.end() ? nullptr : &*it;
+                activity.target = ToolTarget(descriptor, args);
+                if (auto query = args.find("query"); !IsDocumentEditTool(call.name) && query != args.end() && query->is_string())
                     activity.target += (activity.target.empty() ? "" : " · ") + query->get<std::string>();
                 auto description = call.name + " " + activity.target;
                 if (progress) progress(ProgressKind::Reading, description);
-                auto output = FormatToolOutput(InvokeTool(descriptor == tools.end() ? nullptr : &*descriptor, args, stop));
+                CheckStop(stop);
+                auto output = FormatToolOutput(descriptor && IsDocumentEditTool(call.name)
+                    ? InvokeEdit(*descriptor, std::move(args), stop, decisions, activity)
+                    : InvokeTool(descriptor, args, stop));
                 auto receipt = Text(MessageRole::Tool, std::move(output.text));
                 receipt.toolCallId = call.id;
                 toolReceipts.at(call.id) = std::move(output.retained);
                 activity.failed = output.failed;
-                activity.detail = std::move(output.preview);
-                if (progress) progress(ProgressKind::ToolResult, Json{{"action", description},
-                    {"failed", activity.failed}, {"detail", activity.detail}}.dump());
+                if (!activity.edit) activity.detail = std::move(output.preview);
+                // A completed edit must survive a cancelled or failed progress
+                // callback. Record it before reporting to the UI.
                 reply.activities.push_back(std::move(activity));
-                wire.messages.push_back(std::move(receipt));
                 reply.steps.push_back(boundary());
+                if (progress) {
+                    auto const& recorded = reply.activities.back();
+                    Json event{{"action", description}, {"failed", recorded.failed}, {"detail", recorded.detail}};
+                    if (recorded.edit) event["edit"] = EncodeEditReceipt(*recorded.edit);
+                    progress(ProgressKind::ToolResult, event.dump());
+                }
+                wire.messages.push_back(std::move(receipt));
             }
+            if (decisions.rejected)
+                std::erase_if(wire.tools, [](auto const& tool) { return IsDocumentEditTool(tool.name); });
         }
     }
 }

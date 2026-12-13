@@ -36,6 +36,8 @@ namespace folia::ai::agent {
                         auto it = item.find(field);
                         if (it == item.end() || !it->is_string()) continue;
                         if (!display.empty()) display += '\n';
+                        if (auto path = item.find("path"); path != item.end() && path->is_string())
+                            display += path->get_ref<std::string const&>() + "  ";
                         if (item.contains("offset")) display += "@" + item.at("offset").dump() + "  ";
                         display += it->get_ref<std::string const&>();
                     }
@@ -54,7 +56,8 @@ namespace folia::ai::agent {
 
         std::string Retained(Json const& body) {
             Json fields{{"omitted", "Earlier tool output was trimmed. Read the relevant range again if needed."}};
-            for (auto key : {"link", "next_offset", "next_before", "total_bytes"})
+            for (auto key : {"link", "next_offset", "next_before", "next_cursor", "total_bytes",
+                             "status", "id", "saved", "proposed", "withdrawn", "added_lines", "removed_lines"})
                 if (auto value = body.find(key); value != body.end()) fields[key] = *value;
             return Encode(fields);
         }

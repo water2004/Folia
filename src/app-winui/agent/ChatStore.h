@@ -13,6 +13,7 @@ namespace winrt::Folia::chat {
         bool openTabs = false;
         bool search = false;
         bool readPages = false;
+        bool readOnly = false;
         bool operator==(Conversation const&) const = default;
     };
 

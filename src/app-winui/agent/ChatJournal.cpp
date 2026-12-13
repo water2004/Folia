@@ -27,9 +27,15 @@ namespace winrt::Folia::chat {
             if (event.contains("inputTokens")) entry.usage.inputTokens = event.at("inputTokens").get<std::uint64_t>();
             if (event.contains("cachedInputTokens")) entry.usage.cachedInputTokens = event.at("cachedInputTokens").get<std::uint64_t>();
             if (event.contains("outputTokens")) entry.usage.outputTokens = event.at("outputTokens").get<std::uint64_t>();
-            if (auto items = event.find("tools"); items != event.end() && items->is_array())
-                for (auto const& tool : *items)
-                    entry.activities.push_back({tool.at("name").get<std::string>(), tool.value("target", ""), tool.value("failed", false), tool.value("detail", ""), tool.value("pending", false)});
+            if (auto items = event.find("tools"); items != event.end() && items->is_array()) {
+                for (auto const& tool : *items) {
+                    auto& activity = entry.activities.emplace_back(folia::ai::agent::ToolActivity{
+                        tool.at("name").get<std::string>(), tool.value("target", ""), tool.value("failed", false),
+                        tool.value("detail", ""), tool.value("pending", false)});
+                    if (auto edit = tool.find("edit"); edit != tool.end() && edit->is_object())
+                        activity.edit = folia::ai::agent::DecodeEditReceipt(*edit);
+                }
+            }
             folia::ai::agent::StepEnd last;
             for (auto const& item : event.value("steps", Json::array())) {
                 folia::ai::agent::StepEnd end{item.at(0), item.at(1), item.at(2)};
@@ -265,8 +271,12 @@ namespace winrt::Folia::chat {
         if (entry.usage.inputTokens) value["inputTokens"] = *entry.usage.inputTokens;
         if (entry.usage.cachedInputTokens) value["cachedInputTokens"] = *entry.usage.cachedInputTokens;
         if (entry.usage.outputTokens) value["outputTokens"] = *entry.usage.outputTokens;
-        for (auto const& tool : entry.activities)
-            value["tools"].push_back({{"name", tool.name}, {"target", tool.target}, {"failed", tool.failed}, {"detail", tool.detail}, {"pending", tool.pending}});
+        for (auto const& tool : entry.activities) {
+            Json item{{"name", tool.name}, {"target", tool.target}, {"failed", tool.failed},
+                      {"detail", tool.detail}, {"pending", tool.pending}};
+            if (tool.edit) item["edit"] = folia::ai::agent::EncodeEditReceipt(*tool.edit);
+            value["tools"].push_back(std::move(item));
+        }
         for (auto const& caption : entry.reasoningSummaries)
             value["reasoningSummaries"].push_back({{"offset", caption.offset}, {"text", caption.text}});
         for (auto const& end : entry.steps) {

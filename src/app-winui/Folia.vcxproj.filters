@@ -396,6 +396,9 @@
     <ClCompile Include="..\ai\agent\Agent.ixx">
       <Filter>Agent Chat</Filter>
     </ClCompile>
+    <ClCompile Include="..\ai\agent\DocumentEdit.ixx">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
     <ClCompile Include="..\ai\providers\ModelTypes.ixx">
       <Filter>AI Protocols</Filter>
     </ClCompile>
@@ -526,6 +529,9 @@
       <Filter>AI Completion</Filter>
     </ClCompile>
     <ClCompile Include="..\ai\agent\Agent.cpp">
+      <Filter>Agent Chat</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ai\agent\DocumentEdit.cpp">
       <Filter>Agent Chat</Filter>
     </ClCompile>
     <ClCompile Include="..\ai\agent\Context.cpp">

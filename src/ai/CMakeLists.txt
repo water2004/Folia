@@ -7,6 +7,7 @@ target_include_directories(folia_ai PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../th
 target_sources(folia_ai
     PUBLIC FILE_SET CXX_MODULES FILES
         agent/Agent.ixx
+        agent/DocumentEdit.ixx
         agent/SearchQuery.ixx
         completion/completion.ixx
         providers/ModelTypes.ixx
@@ -30,6 +31,7 @@ target_sources(folia_ai
         providers/adapters/responses/ResponsesParsing.cpp
     PRIVATE
         agent/Agent.cpp
+        agent/DocumentEdit.cpp
         agent/Context.cpp
         agent/HostedSearch.cpp
         agent/ToolOutput.cpp

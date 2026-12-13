@@ -1017,6 +1017,7 @@
   <ItemGroup>
     <ClCompile Include="..\ai\completion\completion.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ai\agent\Agent.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_agent_Agent.obj</ObjectFileName></ClCompile>
+    <ClCompile Include="..\ai\agent\DocumentEdit.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_agent_DocumentEdit.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\ModelTypes.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_providers_ModelTypes.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\providers.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_providers_providers.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\ai\providers\HostedTools.ixx"><PrecompiledHeader>NotUsing</PrecompiledHeader><ObjectFileName>$(IntDir)ai_providers_HostedTools.obj</ObjectFileName></ClCompile>
@@ -1077,6 +1078,7 @@
     <ClCompile Include="settings\views\ProviderModelForm.cpp" />
     <ClCompile Include="settings\views\ProviderIdentity.cpp" />
     <ClCompile Include="..\ai\agent\Agent.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\ai\agent\DocumentEdit.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ai\agent\Context.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ai\agent\HostedSearch.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ai\agent\ToolOutput.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
