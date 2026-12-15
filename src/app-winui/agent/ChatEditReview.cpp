@@ -4,6 +4,7 @@
 #include "agent/ChatPalette.h"
 #include "agent/ChatTools.h"
 #include "localization/Localization.h"
+#include "ui/TextListItem.h"
 #include "workspace/WorkspaceIcons.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -20,6 +21,10 @@ namespace winrt::Folia::chat {
             return Application::Current().Resources().Lookup(box_value(key)).as<DataTemplate>();
         }
 
+        hstring DiffText(IInspectable const& item) {
+            return item.as<Windows::Foundation::IStringable>().ToString();
+        }
+
         struct DiffTemplates : DataTemplateSelectorT<DiffTemplates> {
             explicit DiffTemplates(bool draft) : added(Template(draft ? L"ChatDiffDraft" : L"ChatDiffAddition")) {}
             DataTemplate added;
@@ -28,7 +33,7 @@ namespace winrt::Folia::chat {
             DataTemplate note = Template(L"ChatDiffNote");
 
             DataTemplate SelectTemplateCore(IInspectable const& item) {
-                auto text = unbox_value<hstring>(item);
+                auto text = DiffText(item);
                 if (text.empty()) return context;
                 switch (text.front()) {
                 case L'+': return added;
@@ -48,7 +53,7 @@ namespace winrt::Folia::chat {
         Documents::TextRange ChangedSpan(ListViewBase const& list, int index) {
             auto items = list.Items();
             auto line = [&](int at) -> hstring {
-                return at >= 0 && std::cmp_less(at, items.Size()) ? unbox_value<hstring>(items.GetAt(at)) : hstring{};
+                return at >= 0 && std::cmp_less(at, items.Size()) ? DiffText(items.GetAt(at)) : hstring{};
             };
             auto row = line(index);
             if (row.empty() || (row.front() != L'+' && row.front() != L'-')) return {};
@@ -77,7 +82,7 @@ namespace winrt::Folia::chat {
         // of the selectable text. Wrapped lines then align with the source.
         void PresentLine(ListViewBase const& list, ContainerContentChangingEventArgs const& args) {
             if (args.InRecycleQueue()) return;
-            auto row = unbox_value<hstring>(args.Item());
+            auto row = DiffText(args.Item());
             if (!args.Phase()) args.RegisterUpdateCallback(PresentLine);
             if (row.empty() || (row.front() != L'+' && row.front() != L'-' && row.front() != L' ')) return;
             auto root = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
@@ -111,16 +116,17 @@ namespace winrt::Folia::chat {
         // Give the virtualizing panel data, so long proposals only instantiate
         // XAML for the visible lines. Markdown in a patch is always literal.
         std::vector<IInspectable> lines;
+        auto append = [&](hstring text) { lines.push_back(make<ui::TextListItem>(std::move(text))); };
         std::wstring_view rest(preview);
         while (!rest.empty()) {
             auto end = rest.find(L'\n');
             auto line = rest.substr(0, end);
             if (line.starts_with(L"@@ -") && line.ends_with(L" @@") && line.find(L',') != line.npos) {
                 auto first = line.substr(4, line.find(L',') - 4);
-                if (first != L"0") lines.push_back(box_value(LocalizeFormat(L"ChatDiffFromLine", {hstring(first)})));
+                if (first != L"0") append(LocalizeFormat(L"ChatDiffFromLine", {hstring(first)}));
             } else if (line == L"\\ No newline at end of file") {
-                if (!draft) lines.push_back(box_value(Localize(L"ChatReviewNoNewline")));
-            } else lines.push_back(box_value(hstring(line)));
+                if (!draft) append(Localize(L"ChatReviewNoNewline"));
+            } else append(hstring(line));
             if (end == rest.npos) break;
             rest.remove_prefix(end + 1);
         }

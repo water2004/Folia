@@ -144,6 +144,9 @@
     <ClInclude Include="ui\ControlHelpers.h">
       <Filter>Application Shell</Filter>
     </ClInclude>
+    <ClInclude Include="ui\TextListItem.h">
+      <Filter>Application Shell</Filter>
+    </ClInclude>
     <ClInclude Include="ui\TextLayoutControls.h">
       <Filter>Application Shell</Filter>
     </ClInclude>

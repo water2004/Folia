@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "workspace/EditorSidebarController.h"
+#include "ui/TextListItem.h"
 
 namespace winrt::Folia
 {
@@ -149,7 +150,7 @@ namespace winrt::Folia
         levels.reserve(flatItems.size());
         for (auto const* item : flatItems)
         {
-            labels.push_back(winrt::box_value(winrt::to_hstring(item->title_plain_text)));
+            labels.push_back(winrt::make<ui::TextListItem>(winrt::to_hstring(item->title_plain_text)));
             positions.push_back(item->position);
             levels.push_back((std::clamp)(item->level, std::uint8_t{1}, std::uint8_t{6}));
         }

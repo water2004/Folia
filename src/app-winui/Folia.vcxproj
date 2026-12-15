@@ -183,6 +183,7 @@
     <ClInclude Include="settings\views\ProviderIdentity.h" />
     <ClInclude Include="settings\views\ModelEffortChoice.h" />
     <ClInclude Include="ui\ControlHelpers.h" />
+    <ClInclude Include="ui\TextListItem.h" />
     <ClInclude Include="agent\ChatEffortScale.h" />
     <ClInclude Include="agent\ChatModelPicker.h" />
     <ClInclude Include="agent\ChatHints.h" />

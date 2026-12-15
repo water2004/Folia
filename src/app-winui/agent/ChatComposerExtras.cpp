@@ -7,6 +7,7 @@
 #include <winrt/Windows.System.h>
 #include "agent/ChatComposerExtras.h"
 #include "ui/ControlHelpers.h"
+#include "ui/TextListItem.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <wil/resource.h>
 
@@ -177,7 +178,7 @@ namespace winrt::Folia::chat {
         list_.Items().Clear();
         for (auto const& choice : choices_) {
             auto item = to_hstring(choice.title) + L"   ·   " + Localize(choice.commandLabel ? choice.commandLabel : choice.tab ? L"ChatOpenTab" : L"ChatWorkspace");
-            list_.Items().Append(box_value(item));
+            list_.Items().Append(make<ui::TextListItem>(std::move(item)));
         }
         list_.SelectedIndex(choices_.empty() ? -1 : (std::clamp)(selected, 0, static_cast<int>(choices_.size()) - 1));
         const bool appearing = list_.Visibility() != Visibility::Visible && !choices_.empty();
