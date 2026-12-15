@@ -7,6 +7,15 @@ namespace {
 constexpr std::size_t kMaxJsonBytes = 12u * 1024u * 1024u;
 }
 
+// Usage is optional telemetry. A missing or unusable counter has no bearing
+// on the message, and is distinct from a reported count of zero.
+std::optional<std::uint64_t> UsageCount(Json const& value, char const* key) {
+    auto it = value.find(key);
+    if (it == value.end() || !it->is_number_integer()) return {};
+    if (!it->is_number_unsigned() && it->get<std::int64_t>() < 0) return {};
+    return it->get<std::uint64_t>();
+}
+
 Json ParseJson(std::string_view text) {
     if (text.empty() || text.size() > kMaxJsonBytes)
         throw ProtocolError("JSON size limit exceeded");

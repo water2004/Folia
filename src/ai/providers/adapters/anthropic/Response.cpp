@@ -11,12 +11,11 @@ ModelResult ParseAnthropicResponse(Json const& response) {
         if (!response.is_object() || !IsString(response, "type") || response["type"] != "message" ||
             !IsString(response, "id") || !IsString(response, "role") ||
             response["role"] != "assistant" || !response.contains("content") ||
-            !response["content"].is_array() || !IsString(response, "stop_reason") ||
-            !response.contains("usage"))
+            !response["content"].is_array() || !IsString(response, "stop_reason"))
             Bad();
         ModelResult r;
         r.responseId = response["id"].get<std::string>();
-        SetUsage(r.usage, response["usage"]);
+        if (response.contains("usage")) SetUsage(r.usage, response["usage"]);
         r.message.providerState["anthropic_content"] = response["content"];
         AddHostedSearches(r, response["content"]);
         for (auto const& b : response["content"]) {

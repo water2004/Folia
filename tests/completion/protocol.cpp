@@ -119,6 +119,95 @@ data: {"type":"response.completed","response":{"id":"r","status":"completed","ou
         auto result = decoder.Finish(); expect(text(result) == " next");
         expect(!result.usage.cachedInputTokens.has_value());
     };
+    "Responses streaming accepts enriched output items and uses the final citations"_test = [] {
+        StreamResponse decoder(ApiProtocol::Responses);
+        auto events = decoder.Feed(
+            R"(data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m"}})" "\n\n"
+            R"(data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Answer"})" "\n\n"
+            R"(data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"m","content":[{"type":"output_text","text":"Answer"}]}})" "\n\n"
+            R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"m","status":"completed","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","title":"Source","url":"https://example.org/"}]}]}]}})" "\n\n");
+        expect(fatal(!events.empty()));
+        expect(events.front().kind == StreamEventKind::TextDelta && events.front().text == "Answer");
+        auto result = decoder.Finish();
+        expect(text(result) == "Answer");
+        expect(fatal(result.citations.size() == 1_u));
+        expect(result.citations.front().title == "Source");
+    };
+    "Responses streaming allows revised previews and a trailing marker in any network chunk"_test = [] {
+        std::string stream =
+            R"(data: {"type":"response.reasoning_summary_text.delta","delta":"Checking"})" "\n\n"
+            R"(data: {"type":"response.reasoning_summary_text.done","text":"Checked"})" "\n\n"
+            R"(data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"draft"})" "\n\n"
+            R"(data: {"type":"response.output_text.done","output_index":1,"content_index":0,"text":"revised"})" "\n\n"
+            R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"final"}]},{"type":"reasoning","summary":[{"type":"summary_text","text":"Done"}],"content":null}],"usage":{"input_tokens":42,"input_tokens_details":null}}})" "\n\n"
+            "data: [DONE]\n\n";
+        for (auto chunk : {std::size_t{1}, stream.size() - 3, stream.size()}) {
+            StreamResponse decoder(ApiProtocol::Responses);
+            std::string preview, summary;
+            for (std::size_t start = 0; start < stream.size(); start += chunk)
+                for (auto const& event : decoder.Feed(std::string_view(stream).substr(start, chunk))) {
+                    if (event.kind == StreamEventKind::TextDelta) preview += event.text;
+                    if (event.kind == StreamEventKind::ReasoningDelta) summary += event.text;
+                }
+            auto result = decoder.Finish();
+            expect(preview == "draft" && summary == "Checking");
+            expect(text(result) == "final" && result.message.reasoning.summary == "Done");
+            expect(result.usage.inputTokens.value_or(0) == 42_u && !result.usage.cachedInputTokens);
+        }
+    };
+    "Responses streaming dispatches only complete terminal calls even when previews differ"_test = [] {
+        StreamResponse decoder(ApiProtocol::Responses);
+        (void)decoder.Feed(
+            R"(data: {"type":"response.output_item.added","output_index":1,"item":{"id":"fc","type":"function_call","call_id":"c","name":"read"}})" "\n\n"
+            R"(data: {"type":"response.function_call_arguments.delta","output_index":1,"item_id":"fc","delta":"{\"n\":"})" "\n\n"
+            R"(data: {"type":"response.function_call_arguments.done","output_index":1,"item_id":"fc","arguments":"{\"n\": 2}"})" "\n\n"
+            R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","id":"fc","call_id":"c","name":"read","arguments":"{\"n\":2}"}]}})" "\n\n");
+        auto result = decoder.Finish();
+        expect(result.finish == FinishReason::ToolCalls);
+        expect(fatal(result.message.toolCalls.size() == 1_u));
+        expect(result.message.toolCalls.front().arguments == R"({"n":2})");
+        expect(result.message.providerState["responses_output"].size() == 1_u);
+
+        StreamResponse partial(ApiProtocol::Responses);
+        (void)partial.Feed(
+            R"(data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens","extra":true},"output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]},{"type":"function_call","call_id":"c","name":"read","arguments":"{"}]}})" "\n\n");
+        auto truncated = partial.Finish();
+        expect(truncated.finish == FinishReason::Truncated && truncated.message.toolCalls.empty());
+        expect(text(truncated) == "partial");
+    };
+    "Responses streaming rejects failure, missing output and invalid executable calls"_test = [] {
+        for (auto event : {
+            R"({"type":"response.failed","response":{"status":"failed"}})",
+            R"({"type":"response.completed","response":{"status":"completed"}})",
+            R"({"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","name":"read","call_id":"c","arguments":"{"}]}})",
+            R"({"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","name":"read","call_id":"c","arguments":"{}"},{"type":"function_call","name":"read","call_id":"c","arguments":"{}"}]}})"}) {
+            bool threw = false;
+            try {
+                StreamResponse decoder(ApiProtocol::Responses);
+                (void)decoder.Feed(std::string("data: ") + event + "\n\n");
+                (void)decoder.Finish();
+            } catch (ProtocolError const&) { threw = true; }
+            expect(threw);
+        }
+    };
+    "Chat streaming merges incremental usage and replays long text as one part"_test = [] {
+        StreamResponse decoder(ApiProtocol::ChatCompletions);
+        (void)decoder.Feed(R"(data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":0}})" "\n\n");
+        for (int i = 0; i < 80; ++i)
+            (void)decoder.Feed(R"(data: {"choices":[{"index":0,"delta":{"content":"a"}}]})" "\n\n");
+        (void)decoder.Feed(
+            R"(data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]})" "\n\n"
+            R"(data: {"choices":[],"usage":{"completion_tokens":80,"prompt_tokens_details":null}})" "\n\n"
+            "data: [DONE]\n\n");
+        auto result = decoder.Finish();
+        expect(result.usage.inputTokens.value_or(0) == 12_u && result.usage.outputTokens.value_or(0) == 80_u);
+        expect(result.message.content.size() == 1_u && text(result) == std::string(80, 'a'));
+        ModelRequest next;
+        next.model = "test";
+        next.messages.push_back(result.message);
+        auto body = BuildRequest(ApiProtocol::ChatCompletions, next);
+        expect(body["messages"][0]["content"] == std::string(80, 'a'));
+    };
     "completion protocol consumes Anthropic streaming text and terminal usage"_test = [] {
         std::string stream = R"(data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","usage":{"input_tokens":10,"cache_creation_input_tokens":40,"cache_read_input_tokens":80}}}
 
@@ -127,6 +216,8 @@ data: {"type":"content_block_start","index":0,"content_block":{"type":"text","te
 data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" hello"}}
 
 data: {"type":"content_block_stop","index":0}
+
+data: {"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":0}}
 
 data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}
 
@@ -140,6 +231,27 @@ data: {"type":"message_stop"}
         auto result = decoder.Finish(); expect(text(result) == " hello");
         expect(result.usage.outputTokens.value() == 1_u);
         expect(result.usage.inputTokens.value() == 130_u && result.usage.cachedInputTokens.value() == 80_u && result.usage.totalTokens.value() == 131_u);
+    };
+    "truncated tool input never executes or invalidates an otherwise complete stream"_test = [] {
+        StreamResponse chat(ApiProtocol::ChatCompletions);
+        (void)chat.Feed(
+            R"(data: {"choices":[{"index":0,"delta":{"content":"Wait","tool_calls":[{"index":0,"id":"c","function":{"name":"read","arguments":"{"}}]},"finish_reason":"length"}]})" "\n\n"
+            "data: [DONE]\n\n");
+        StreamResponse messages(ApiProtocol::AnthropicMessages);
+        (void)messages.Feed(
+            R"(data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant"}})" "\n\n"
+            R"(data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Wait"}})" "\n\n"
+            R"(data: {"type":"content_block_stop","index":0})" "\n\n"
+            R"(data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c","name":"read","input":{}}})" "\n\n"
+            R"(data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"}})" "\n\n"
+            R"(data: {"type":"content_block_stop","index":1})" "\n\n"
+            R"(data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}})" "\n\n"
+            R"(data: {"type":"message_stop"})" "\n\n");
+        for (auto decoder : {&chat, &messages}) {
+            auto result = decoder->Finish();
+            expect(result.finish == FinishReason::Truncated);
+            expect(text(result) == "Wait" && result.message.toolCalls.empty());
+        }
     };
     "completion protocol rejects truncated streams instead of accepting a partial response"_test = [] {
         for (auto protocol : {ApiProtocol::ChatCompletions, ApiProtocol::Responses, ApiProtocol::AnthropicMessages}) {

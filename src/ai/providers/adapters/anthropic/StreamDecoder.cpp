@@ -10,12 +10,11 @@ using namespace anthropic;
 
 class AnthropicDecoder final : public IResponseDecoder {
     ModelResult result_;
-    bool started_{}, messageStopped_{}, finished_{}, sawMessageDelta_{}, refusal_{};
+    bool started_{}, messageStopped_{}, finished_{}, refusal_{};
     std::map<std::size_t, Json> blocks_;
+    std::map<std::size_t, std::string> partialInputs_;
     std::set<std::size_t> stopped_;
-    std::set<std::size_t> seenStart_;
     std::string stopReason_;
-    std::string reasoning_;
     void RequireStarted() const {
         if (!started_ || messageStopped_)
             Bad();
@@ -30,7 +29,7 @@ class AnthropicDecoder final : public IResponseDecoder {
         Json& b = Block(i);
         if (!IsString(b, key))
             Bad();
-        b[key] = b[key].get<std::string>() + s;
+        b[key].get_ref<std::string&>() += s;
     }
 
   public:
@@ -45,16 +44,12 @@ class AnthropicDecoder final : public IResponseDecoder {
         }
         if (!d.is_object())
             Bad();
-        auto type = ev.event.empty()
-                        ? (IsString(d, "type") ? d["type"].get<std::string>() : std::string{})
-                        : ev.event;
-        if (IsString(d, "type") && d["type"].get<std::string>() != type)
-            Bad();
+        auto type = IsString(d, "type") ? d["type"].get<std::string>() : ev.event;
         std::vector<StreamEvent> out;
+        if (type == "error" || ev.event == "error")
+            Bad();
         if (type == "ping")
             return out;
-        if (type == "error")
-            Bad();
         if (type == "message_start") {
             if (started_ || !d.contains("message") || !d["message"].is_object())
                 Bad();
@@ -74,9 +69,8 @@ class AnthropicDecoder final : public IResponseDecoder {
                 !d.contains("content_block") || !d["content_block"].is_object())
                 Bad();
             auto i = d["index"].get<std::size_t>();
-            if (!seenStart_.insert(i).second)
+            if (!blocks_.emplace(i, d["content_block"]).second)
                 Bad();
-            blocks_.emplace(i, d["content_block"]);
             auto const& b = blocks_.at(i);
             if (!IsString(b, "type"))
                 Bad();
@@ -115,10 +109,6 @@ class AnthropicDecoder final : public IResponseDecoder {
                 if (!b.contains("thinking"))
                     b["thinking"] = "";
                 AppendText(i, s, "thinking");
-                if (reasoning_.size() + s.size() > 1024u * 1024u)
-                    Bad();
-                ValidateReasoningText(s);
-                reasoning_ += s;
                 out.push_back({StreamEventKind::ReasoningDelta, s});
             } else if (dt == "signature_delta") {
                 auto s = String(delta, "signature");
@@ -132,12 +122,8 @@ class AnthropicDecoder final : public IResponseDecoder {
                 if (!IsString(b, "type") || (b["type"] != "tool_use" && b["type"] != "server_tool_use") || !b.contains("input") ||
                     !b["input"].is_object())
                     Bad();
-                if (!b.contains("_partial_json")) {
-                    if (!b["input"].empty())
-                        Bad();
-                    b["_partial_json"] = "";
-                }
-                b["_partial_json"] = b["_partial_json"].get<std::string>() + s;
+                if (!b["input"].empty()) Bad();
+                partialInputs_[i] += s;
                 if (b["type"] == "tool_use")
                     out.push_back({StreamEventKind::ToolCallDelta, s, b.value("id", std::string{}),
                                    b.value("name", std::string{})});
@@ -146,8 +132,7 @@ class AnthropicDecoder final : public IResponseDecoder {
                 auto const& citation = delta.at("citation");
                 if (block["type"] != "text" || !citation.is_object()) Bad();
                 block["citations"].push_back(citation);
-            } else
-                Bad();
+            }
         } else if (type == "content_block_stop") {
             if (!d.contains("index") || !d["index"].is_number_unsigned())
                 Bad();
@@ -156,71 +141,59 @@ class AnthropicDecoder final : public IResponseDecoder {
             stopped_.insert(i);
             if (b["type"] == "refusal")
                 refusal_ = true;
-            if (b["type"] == "tool_use" || b["type"] == "server_tool_use") {
-                if (b.contains("_partial_json")) {
-                    Json input;
-                    try {
-                        input = ParseJson(b["_partial_json"].get<std::string>());
-                    } catch (...) {
-                        Bad();
-                    }
-                    if (!input.is_object())
-                        Bad();
-                    b["input"] = std::move(input);
-                    b.erase("_partial_json");
-                }
-                if (b["type"] == "tool_use") ReadToolUse(result_, b);
-                else if (IsHostedWebTool(b) && b.contains("input"))
+            if (b["type"] == "server_tool_use") {
+                if (auto input = partialInputs_.find(i); input != partialInputs_.end() && !input->second.empty())
+                    b["input"] = ParseObject(input->second);
+                if (IsHostedWebTool(b) && b.contains("input"))
                     out.push_back({StreamEventKind::WebSearchStarted, SearchTarget(b, "input"), String(b, "id"), WebOperation(b, "input")});
             }
         } else if (type == "message_delta") {
-            if (sawMessageDelta_)
-                Bad();
-            sawMessageDelta_ = true;
             if (d.contains("delta")) {
                 if (!d["delta"].is_object())
                     Bad();
-                if (d["delta"].contains("stop_reason")) {
+                if (d["delta"].contains("stop_reason") && !d["delta"]["stop_reason"].is_null()) {
                     if (!d["delta"]["stop_reason"].is_string())
                         Bad();
-                    stopReason_ = d["delta"]["stop_reason"].get<std::string>();
+                    auto const& reason = d["delta"]["stop_reason"].get_ref<std::string const&>();
+                    if (!stopReason_.empty() && stopReason_ != reason) Bad();
+                    stopReason_ = reason;
                 }
             }
             if (d.contains("usage")) {
                 SetUsage(result_.usage, d["usage"]);
+                out.push_back({StreamEventKind::UsageUpdated, {}, {}, {}, result_.usage});
             }
-            out.push_back({StreamEventKind::UsageUpdated, {}, {}, {}, result_.usage});
         } else if (type == "message_stop") {
-            if (messageStopped_)
-                Bad();
             messageStopped_ = true;
-        } else
-            Bad();
+        }
         return out;
     }
     bool Complete() const noexcept override { return messageStopped_; }
     ModelResult Finish() override {
-        if (finished_ || !started_ || !sawMessageDelta_ || !messageStopped_ ||
+        if (finished_ || !started_ || !messageStopped_ ||
             stopped_.size() != blocks_.size() || stopReason_.empty())
             Bad();
         finished_ = true;
         Json content = Json::array();
-        for (auto const& [i, b] : blocks_) {
-            (void)i;
-            auto clean = b;
-            clean.erase("_partial_json");
-            content.push_back(std::move(clean));
-        }
-        result_.message.providerState["anthropic_content"] = content;
-        AddHostedSearches(result_, content);
-        result_.message.reasoning.text = reasoning_;
-        for (auto const& b : content) {
+        // A stopped block can still be part of a truncated turn. Interpret
+        // executable input only after receiving the message's stop reason.
+        for (auto& [i, b] : blocks_) {
             if (b["type"] == "text") {
                 result_.message.content.push_back(
                     {ContentKind::Text, b.value("text", std::string{}), {}, {}});
                 AddCitations(result_, b);
+            } else if (b["type"] == "thinking" && IsString(b, "thinking")) {
+                result_.message.reasoning.text += b["thinking"].get_ref<std::string const&>();
+            } else if (b["type"] == "tool_use") {
+                if (stopReason_ == "max_tokens" || stopReason_ == "refusal" || refusal_) continue;
+                if (auto input = partialInputs_.find(i); input != partialInputs_.end() && !input->second.empty())
+                    b["input"] = ParseObject(input->second);
+                ReadToolUse(result_, b);
             }
+            content.push_back(std::move(b));
         }
+        AddHostedSearches(result_, content);
+        result_.message.providerState["anthropic_content"] = std::move(content);
         if (stopReason_ == "max_tokens")
             result_.finish = FinishReason::Truncated;
         else if (stopReason_ == "refusal" || refusal_)
@@ -233,10 +206,8 @@ class AnthropicDecoder final : public IResponseDecoder {
             result_.finish = FinishReason::Continue;
         else
             Bad();
-        if (result_.finish == FinishReason::Truncated || result_.finish == FinishReason::Refused)
-            result_.message.toolCalls.clear();
         ValidateResult(result_);
-        return result_;
+        return std::move(result_);
     }
 };
 std::unique_ptr<IResponseDecoder> CreateAnthropicDecoder() {

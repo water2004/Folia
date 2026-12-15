@@ -67,33 +67,18 @@ void AddCitations(ModelResult& result, Json const& block) {
             result.citations.push_back({IsString(citation, "title") ? String(citation, "title") : "", String(citation, "url")});
 }
 void SetUsage(Usage& u, Json const& j) {
-    if (!j.is_object())
-        Bad();
-    auto read = [&](char const* key) -> std::optional<std::uint64_t> {
-        if (!j.contains(key))
-            return std::nullopt;
-        if (!j[key].is_number_unsigned())
-            Bad();
-        return j[key].get<std::uint64_t>();
-    };
-    if (auto input = read("input_tokens"))
-        u.inputTokens = *input + read("cache_creation_input_tokens").value_or(0) + read("cache_read_input_tokens").value_or(0);
-    if (auto output = read("output_tokens")) u.outputTokens = output;
+    if (auto cached = UsageCount(j, "cache_read_input_tokens")) u.cachedInputTokens = cached;
+    if (auto input = UsageCount(j, "input_tokens"))
+        u.inputTokens = *input + UsageCount(j, "cache_creation_input_tokens").value_or(0) + u.cachedInputTokens.value_or(0);
+    if (auto output = UsageCount(j, "output_tokens")) u.outputTokens = output;
     if (u.inputTokens && u.outputTokens)
         u.totalTokens = *u.inputTokens + *u.outputTokens;
-    if (j.contains("cache_read_input_tokens"))
-        u.cachedInputTokens = read("cache_read_input_tokens");
 }
 void ReadToolUse(ModelResult& result, Json const& b) {
     if (!IsString(b, "id") || !IsString(b, "name") || !b.contains("input") ||
         !b["input"].is_object())
         Bad();
     ToolCall c{b["id"].get<std::string>(), b["name"].get<std::string>(), b["input"].dump()};
-    if (c.id.empty() || c.name.empty())
-        Bad();
-    if (std::any_of(result.message.toolCalls.begin(), result.message.toolCalls.end(),
-                    [&](auto const& x) { return x.id == c.id; }))
-        Bad();
     result.message.toolCalls.push_back(std::move(c));
 } // namespace
 } // namespace folia::ai::anthropic

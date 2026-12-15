@@ -96,6 +96,25 @@ suite completion_http_tests = [] {
         expect(!ResolveHostedTools(model, profile).search && ResolveHostedTools(model, profile).pages == PageAccess::None);
     };
 
+    "agent HTTP accepts final Responses updates without a retry or duplicate preview"_test = [] {
+        using namespace folia::ai;
+        using folia::platform::models::RequestChat;
+        ModelRequest wire;
+        wire.model = "fixture";
+        wire.messages.push_back({MessageRole::User, {{ContentKind::Text, "hi"}}});
+        Server server(
+            R"(data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Hello"})" "\n\n"
+            R"(data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":"Hello"}]}})" "\n\n"
+            R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hello!","annotations":[]}]}],"usage":{"output_tokens":2}}})" "\n\n"
+            "data: [DONE]\n\n");
+        std::string preview;
+        auto result = RequestChat(server.baseUrl, ApiProtocol::Responses, wire, {}, {}, false, {},
+            [&](auto const& event) { if (event.kind == StreamEventKind::TextDelta) preview += event.text; });
+        expect(server.receivedRequests.load() == 1_i);
+        expect(preview == "Hello" && PlainText(result.message) == "Hello!");
+        expect(result.usage.outputTokens.value_or(0) == 2_u);
+    };
+
     "agent HTTP retries transient failures before output and never replays a partial stream"_test = [] {
         using namespace folia::ai;
         using folia::platform::models::RequestChat;

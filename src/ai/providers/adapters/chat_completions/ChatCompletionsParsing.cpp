@@ -29,33 +29,14 @@ std::string GetString(Json const& v, char const* key, bool allowEmpty = true) {
         Invalid();
     return s;
 }
-std::optional<std::uint64_t> ReadCount(Json const& v, char const* key) {
-    if (!v.contains(key))
-        return {};
-    if (!v[key].is_number_unsigned() && !v[key].is_number_integer())
-        Invalid();
-    if (v[key].is_number_integer() && v[key].get<std::int64_t>() < 0)
-        Invalid();
-    auto n = v[key].get<std::uint64_t>();
-    if (n > 1000000000ULL)
-        Invalid();
-    return n;
-}
-Usage ReadUsage(Json const& v) {
-    if (!v.is_object())
-        Invalid();
-    Usage u;
-    u.inputTokens = ReadCount(v, "prompt_tokens");
-    u.outputTokens = ReadCount(v, "completion_tokens");
-    u.totalTokens = ReadCount(v, "total_tokens");
-    if (v.contains("prompt_tokens_details")) {
-        auto const& d = v["prompt_tokens_details"];
-        if (!d.is_object())
-            Invalid();
-        u.cachedInputTokens = ReadCount(d, "cached_tokens");
-    }
-    if (!u.cachedInputTokens) u.cachedInputTokens = ReadCount(v, "prompt_cache_hit_tokens");
-    return u;
+void UpdateUsage(Usage& usage, Json const& value) {
+    if (auto count = UsageCount(value, "prompt_tokens")) usage.inputTokens = count;
+    if (auto count = UsageCount(value, "completion_tokens")) usage.outputTokens = count;
+    if (auto count = UsageCount(value, "total_tokens")) usage.totalTokens = count;
+    auto details = value.find("prompt_tokens_details");
+    auto cached = details == value.end() ? std::nullopt : UsageCount(*details, "cached_tokens");
+    if (!cached) cached = UsageCount(value, "prompt_cache_hit_tokens");
+    if (cached) usage.cachedInputTokens = cached;
 }
 std::string Role(MessageRole role) {
     switch (role) {
@@ -69,12 +50,6 @@ std::string Role(MessageRole role) {
         return "tool";
     }
     Invalid();
-}
-bool ValidName(std::string const& s) {
-    if (s.empty() || s.size() > 64)
-        return false;
-    return std::all_of(s.begin(), s.end(),
-                       [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
 }
 bool ValidBase64(std::string const& s) {
     if (s.empty() || s.size() > MaxImageBytes || s.size() % 4 != 0)
@@ -124,22 +99,10 @@ Json MessageContent(Message const& m) {
 }
 Json MakeToolCalls(std::vector<ToolCall> const& calls) {
     Json result = Json::array();
-    for (auto const& call : calls) {
-        if (call.id.empty() || call.id.size() > 256 || !ValidName(call.name) ||
-            call.arguments.size() > MaxToolArgumentBytes)
-            Invalid();
-        Json args;
-        try {
-            args = ParseJson(call.arguments);
-        } catch (...) {
-            Invalid();
-        }
-        if (!args.is_object())
-            Invalid();
+    for (auto const& call : calls)
         result.push_back({{"id", call.id},
                           {"type", "function"},
                           {"function", {{"name", call.name}, {"arguments", call.arguments}}}});
-    }
     return result;
 }
 std::string FinishName(FinishReason f) {
@@ -197,7 +160,8 @@ ModelResult ParseFull(Json const& response) {
         if (!txt.empty())
             result.message.content.push_back({ContentKind::Text, std::move(txt), {}, {}});
     }
-    if (source.contains("tool_calls")) {
+    if (source.contains("tool_calls") && !source["tool_calls"].is_null() &&
+        result.finish != FinishReason::Truncated && result.finish != FinishReason::Refused) {
         auto const& calls = source["tool_calls"];
         if (!calls.is_array() || calls.size() > MaxToolCount)
             Invalid();
@@ -209,17 +173,6 @@ ModelResult ParseFull(Json const& response) {
             auto id = c["id"].get<std::string>();
             auto name = GetString(c["function"], "name", false);
             auto argsText = GetString(c["function"], "arguments");
-            if (id.empty() || id.size() > 256 || !ValidName(name) ||
-                argsText.size() > MaxToolArgumentBytes)
-                Invalid();
-            Json args;
-            try {
-                args = ParseJson(argsText);
-            } catch (...) {
-                Invalid();
-            }
-            if (!args.is_object())
-                Invalid();
             result.message.toolCalls.push_back(
                 {std::move(id), std::move(name), std::move(argsText)});
         }
@@ -232,15 +185,14 @@ ModelResult ParseFull(Json const& response) {
             result.finish = FinishReason::Refused;
     }
     Json replay = Json::object();
-    if (source.contains("reasoning_content")) {
+    if (source.contains("reasoning_content") && !source["reasoning_content"].is_null()) {
         if (!source["reasoning_content"].is_string() ||
             source["reasoning_content"].get<std::string>().size() > MaxTextBytes)
             Invalid();
         replay["reasoning_content"] = source["reasoning_content"];
         result.message.reasoning.text = source["reasoning_content"].get<std::string>();
-        ValidateReasoningText(result.message.reasoning.text);
     }
-    if (source.contains("tool_calls"))
+    if (!result.message.toolCalls.empty())
         replay["tool_calls"] = source["tool_calls"];
     result.message.providerState["chat_message"] = std::move(replay);
     chat_search::ReadSteps(source, result);
@@ -249,13 +201,7 @@ ModelResult ParseFull(Json const& response) {
             Invalid();
         result.responseId = response["id"].get<std::string>();
     }
-    if (response.contains("usage") && !response["usage"].is_null())
-        result.usage = ReadUsage(response["usage"]);
-    if (!result.message.toolCalls.empty()) {
-        auto callsOnly = result;
-        callsOnly.finish = FinishReason::ToolCalls;
-        ValidateResult(callsOnly);
-    }
+    if (response.contains("usage")) UpdateUsage(result.usage, response["usage"]);
     if (result.finish == FinishReason::Truncated || result.finish == FinishReason::Refused)
         result.message.toolCalls.clear();
     ValidateResult(result);

@@ -48,19 +48,14 @@ Json BuildResponsesRequest(ModelRequest const& request, ProviderRequestOptions o
             input.push_back({{"type", "message"}, {"role", role}, {"content", std::move(content)}});
         }
         if (message.role == MessageRole::Assistant)
-            for (auto const& call : message.toolCalls) {
-                if (call.id.empty() || call.name.empty())
-                    Bad("Invalid function call in request history.");
-                (void)ParseFunctionArguments(call.arguments);
+            for (auto const& call : message.toolCalls)
                 input.push_back({{"type", "function_call"},
                                  {"call_id", call.id},
                                  {"name", call.name},
                                  {"arguments", call.arguments}});
-            }
     }
     Json tools = Json::array();
-    // Preserve Fairy's common JSON Schema contract, including genuinely optional fields.
-    // Responses otherwise attempts strict normalization; authoritative validation is local.
+    // Keep optional schema fields optional. Tools validate their own inputs.
     for (auto const& tool : request.tools)
         tools.push_back({{"type", "function"},
                          {"name", tool.name},

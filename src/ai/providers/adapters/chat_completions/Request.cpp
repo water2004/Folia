@@ -13,10 +13,6 @@ Json BuildChatCompletionsRequest(ModelRequest const& request, ProviderRequestOpt
     ValidateRequest(request);
     if (!SupportsReasoningOptions(ApiProtocol::ChatCompletions, request.reasoning))
         throw ProtocolError("Reasoning options are unsupported for Chat Completions.");
-    if (request.model.empty() || request.model.size() > 256 || request.messages.empty() ||
-        request.messages.size() > maxRequestMessages || request.maxOutputTokens == 0 ||
-        request.tools.size() > MaxToolCount)
-        Invalid();
     Json messages = Json::array();
     const bool mark = UsesCacheBoundaries(request, options, ApiProtocol::ChatCompletions);
     for (auto const& m : request.messages) {
@@ -66,17 +62,12 @@ Json BuildChatCompletionsRequest(ModelRequest const& request, ProviderRequestOpt
                  {"stream", request.stream}};
     if (!request.tools.empty() || request.webSearch || SeparatePageTool(request.pages)) {
         Json tools = Json::array();
-        std::set<std::string> names;
-        for (auto const& t : request.tools) {
-            if (!ValidName(t.name) || !names.insert(t.name).second ||
-                t.description.size() > MaxTextBytes || !t.inputSchema.is_object())
-                Invalid();
+        for (auto const& t : request.tools)
             tools.push_back({{"type", "function"},
                              {"function",
                               {{"name", t.name},
                                {"description", t.description},
                                {"parameters", t.inputSchema}}}});
-        }
         if (request.webSearch) tools.push_back(HostedSearchTool(ApiProtocol::ChatCompletions, options.search));
         if (SeparatePageTool(request.pages)) tools.push_back(PageTool(ApiProtocol::ChatCompletions, request.pages));
         body["tools"] = std::move(tools);

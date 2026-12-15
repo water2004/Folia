@@ -61,8 +61,7 @@ void ValidateRequest(ModelRequest const& request) {
         throw ProtocolError("Invalid reasoning effort");
     std::size_t bytes{};
     for (auto const& message : request.messages) {
-        if (message.content.size() > 32 || message.toolCalls.size() > 32 ||
-            !message.providerState.is_object())
+        if (message.toolCalls.size() > 32 || !message.providerState.is_object())
             throw ProtocolError("Invalid message limits");
         ValidateReasoningContent(message.reasoning);
         if (message.role == MessageRole::Tool &&
@@ -107,7 +106,7 @@ void ValidateResult(ModelResult const& result) {
         if (call.id.empty() || call.id.size() > 256 || !Identifier(call.name) ||
             call.arguments.size() > 262144 || !ids.insert(call.id).second ||
             !ParseJson(call.arguments).is_object())
-            throw ProtocolError("Incomplete or invalid tool arguments");
+            throw ProtocolError("Incomplete or invalid tool arguments", ProtocolFailure::InvalidFunctionArguments);
 }
 
 } // namespace folia::ai

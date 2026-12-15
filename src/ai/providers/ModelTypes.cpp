@@ -4,37 +4,28 @@ import std;
 namespace folia::ai {
 namespace {
 using ProtocolFailureEntry = std::pair<std::string_view, ProtocolFailure>;
-constexpr std::array<ProtocolFailureEntry, 15> kProtocolFailures{{
+constexpr ProtocolFailureEntry kProtocolFailures[]{
     {"invalid_data", ProtocolFailure::InvalidData},
-    {"invalid_stream_event", ProtocolFailure::InvalidStreamEvent},
     {"invalid_stream_json", ProtocolFailure::InvalidStreamJson},
-    {"invalid_stream_field", ProtocolFailure::InvalidStreamField},
-    {"trailing_stream_event", ProtocolFailure::TrailingStreamEvent},
-    {"late_stream_event", ProtocolFailure::LateStreamEvent},
-    {"duplicate_stream_event", ProtocolFailure::DuplicateStreamEvent},
-    {"conflicting_stream_fragment", ProtocolFailure::ConflictingStreamFragment},
-    {"invalid_stream_identity", ProtocolFailure::InvalidStreamIdentity},
     {"invalid_function_arguments", ProtocolFailure::InvalidFunctionArguments},
-    {"conflicting_snapshot", ProtocolFailure::ConflictingSnapshot},
     {"invalid_terminal", ProtocolFailure::InvalidTerminal},
     {"incomplete_stream", ProtocolFailure::IncompleteStream},
     {"provider_reported_failure", ProtocolFailure::ProviderReportedFailure},
-    {"stream_limit", ProtocolFailure::StreamLimit},
-}};
+};
 } // namespace
 
 std::string_view ProtocolFailureName(ProtocolFailure failure) noexcept {
     for (auto const& [name, code] : kProtocolFailures)
         if (code == failure)
             return name;
-    return kProtocolFailures.front().first;
+    return kProtocolFailures[0].first;
 }
 
 ProtocolFailure ParseProtocolFailure(std::string_view name) noexcept {
     for (auto const& [code, failure] : kProtocolFailures)
         if (code == name)
             return failure;
-    return kProtocolFailures.front().second;
+    return kProtocolFailures[0].second;
 }
 
 ProtocolError::ProtocolError(char const* message, ProtocolFailure failure)

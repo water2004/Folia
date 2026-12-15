@@ -14,20 +14,11 @@ struct ContextWindowExceeded : std::runtime_error { using std::runtime_error::ru
 using Json = nlohmann::json;
 enum class ProtocolFailure {
     InvalidData,
-    InvalidStreamEvent,
     InvalidStreamJson,
-    InvalidStreamField,
-    TrailingStreamEvent,
-    LateStreamEvent,
-    DuplicateStreamEvent,
-    ConflictingStreamFragment,
-    InvalidStreamIdentity,
     InvalidFunctionArguments,
-    ConflictingSnapshot,
     InvalidTerminal,
     IncompleteStream,
-    ProviderReportedFailure,
-    StreamLimit
+    ProviderReportedFailure
 };
 [[nodiscard]] std::string_view ProtocolFailureName(ProtocolFailure failure) noexcept;
 [[nodiscard]] ProtocolFailure ParseProtocolFailure(std::string_view name) noexcept;

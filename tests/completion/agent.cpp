@@ -969,6 +969,43 @@ namespace {
             expect(labeled.reasoning == raw.reasoning);
         };
 
+        "agent uses a revised Responses message and executes only its final call once"_test = [] {
+            History history{{{MessageRole::User, "Find the title"}}};
+            int requests = 0, reads = 0;
+            Tool read{{"read_document", "Read", Json::object()}, [&](Json const& input, std::stop_token) {
+                ++reads;
+                expect(input.at("line") == 2);
+                return Json{{"text", "Title"}};
+            }};
+            auto request = [&](ModelRequest const& wire, std::stop_token, Progress const& emit) {
+                StreamResponse stream(ApiProtocol::Responses);
+                auto feed = [&](std::string_view chunk) {
+                    for (auto const& event : stream.Feed(chunk))
+                        if (event.kind == StreamEventKind::TextDelta) emit(ProgressKind::TextDelta, event.text);
+                };
+                if (++requests == 1) {
+                    feed(R"(data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Checking line one."})" "\n\n"
+                         R"(data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c","name":"read_document","arguments":"{\"line\":1}"}})" "\n\n");
+                    expect(reads == 0);
+                    feed(R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Checking line two."}]},{"type":"function_call","call_id":"c","name":"read_document","arguments":"{\"line\":2}"}]}})" "\n\n");
+                } else {
+                    expect(reads == 1 && requests == 2);
+                    auto body = BuildRequest(ApiProtocol::Responses, wire);
+                    auto const& input = body.at("input");
+                    expect(fatal(input.size() >= 3_u));
+                    expect(input[input.size() - 3]["content"][0]["text"] == "Checking line two.");
+                    expect(input[input.size() - 2]["arguments"] == R"({"line":2})");
+                    expect(input.back()["call_id"] == "c");
+                    feed(R"(data: {"type":"response.output_text.delta","delta":"An early draft."})" "\n\n"
+                         R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Title"}]}]}})" "\n\n");
+                }
+                return stream.Finish();
+            };
+            auto turn = Run(history, Options{"fixture"}, std::span(&read, 1), request, {}, {});
+            expect(reads == 1 && requests == 2 && turn.activities.size() == 1_u);
+            expect(turn.markdown == "Checking line two.\n\nTitle");
+        };
+
         "agent receives live hosted search lifecycle from Responses and Messages"_test = [] {
             auto responses = CreateStreamDecoder(ApiProtocol::Responses);
             auto added = responses->OnEvent({"response.output_item.added",
